@@ -42,6 +42,8 @@ person_node:
     conf: 0.3
     imgsz: 640                      # 480 or 320 is faster on the Jetson CPU
     device: cpu                     # "0" for the Jetson GPU if torch has CUDA
+    tensorrt: false                 # true (with device "0") = TensorRT engine, ~2x faster; built on first use
+    half: false                     # FP16 on the GPU (with tensorrt: the FP16 engine)
     width: 640
     height: 480
     fps: 30

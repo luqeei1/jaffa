@@ -32,6 +32,11 @@ CAM_X=${CAM_X:-0.265} CAM_Y=${CAM_Y:--0.10} CAM_Z=${CAM_Z:-0.62}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
 MIC_X=${MIC_X:--0.23} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-0.62} MIC_YAW_DEG=${MIC_YAW_DEG:-0}
 YOLO_DEVICE=${YOLO_DEVICE:-0}
+# YOLO as a TensorRT FP16 engine (Orin: 22 ms per frame vs 45 ms for PyTorch). The engine is built
+# below, before anything starts, if it is missing (about 9 minutes, once; rebuild after a JetPack
+# upgrade by deleting rgbd/**/yolo26n_640_fp16.engine). YOLO_TRT=0 = PyTorch on YOLO_DEVICE.
+YOLO_TRT=${YOLO_TRT:-1}
+[[ $YOLO_DEVICE == cpu ]] && YOLO_TRT=0
 
 # CPU: the lidar driver must never wait for the CPU, or it drops packets and SLAM runs away (26 Nov:
 # fine with SLAM alone, lost after Nav2 and the search demo started, load average 20 on 6 cores).
@@ -67,6 +72,34 @@ bold() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 ok()   { printf '\033[32m  OK\033[0m  %s\n' "$*"; }
 bad()  { printf '\033[31m  !!\033[0m  %s\n' "$*"; }
 
+# TensorRT engine for person_node, built here (all cores, progress on screen) rather than inside the
+# launch, where it would take the search's few cores for minutes and leave the first search blind.
+# The weights are looked for in person_node's order (find_model) so the node finds this engine.
+prebuild_engine() {
+    [[ $YOLO_TRT == 1 ]] || return 0
+    local a
+    for a in "$@"; do [[ $a == --sim || $a == camera:=false ]] && return 0; done
+    local rgbd=$REPO/rgbd pt="" m
+    for m in "$rgbd/scripts/yolo26n.pt" "$rgbd/yolo26n.pt" "$HOME/marco_ws/models/yolo26n.pt"; do
+        [[ -f $m ]] && { pt=$m; break; }
+    done
+    local engine=${pt:-$rgbd/yolo26n.pt}
+    engine="${engine%.pt}_640_fp16.engine"
+    if [[ -f $engine ]]; then ok "TensorRT engine $engine"; return 0; fi
+    local py=$rgbd/.venv/bin/python
+    [[ -x $py ]] || py=python3
+    bold "Building the YOLO TensorRT engine (first run only, about 9 minutes): $engine"
+    if (cd "$rgbd" && "$py" -m scripts.build_engine --model "${pt:-yolo26n.pt}" --imgsz 640 --bench 20); then
+        ok "TensorRT engine built"
+        return 0
+    fi
+    bad "TensorRT engine build failed (see above; setup steps in rgbd/README.md, section TensorRT)."
+    read -rp "      Enter = carry on with PyTorch on the GPU (about 2x slower), q then Enter = stop: " a
+    [[ ${a,,} == q* ]] && return 1
+    YOLO_TRT=0
+    return 0
+}
+
 # ================================================================================================
 # Outside tmux: checks, a clean start, then open the session.
 # ================================================================================================
@@ -86,7 +119,8 @@ if [[ ${1:-} != --inside ]]; then
         [[ ${a,,} == n* ]] && exit 1
         bash -c "$SETUP && ros2 run p3at_real stop_all.sh"
     fi
-    tmux new-session -d -s "$SESSION" -n control -x 200 -y 50 bash "$SELF" --inside "$@"
+    prebuild_engine "$@" || exit 1
+    tmux new-session -d -s "$SESSION" -n control -x 200 -y 50 env YOLO_TRT="$YOLO_TRT" bash "$SELF" --inside "$@"
     tmux set -t "$SESSION" mouse on > /dev/null
     tmux set -t "$SESSION" remain-on-exit off > /dev/null
     exec tmux attach -t "$SESSION"
@@ -289,7 +323,7 @@ EOF
 cmd()   { ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: $1}" > /dev/null && ok "sent $1"; }
 estop() { ros2 topic pub -w 1 --once /estop std_msgs/msg/Bool "{data: $1}" > /dev/null && ok "e-stop $1"; }
 
-LAUNCH_ARGS="yolo_device:=$YOLO_DEVICE cam_x:=$CAM_X cam_y:=$CAM_Y cam_z:=$CAM_Z cam_yaw_deg:=$CAM_YAW_DEG \
+LAUNCH_ARGS="yolo_device:=$YOLO_DEVICE yolo_trt:=$([[ $YOLO_TRT == 1 ]] && echo true || echo false) cam_x:=$CAM_X cam_y:=$CAM_Y cam_z:=$CAM_Z cam_yaw_deg:=$CAM_YAW_DEG \
 cam_pitch_deg:=$CAM_PITCH_DEG mic_x:=$MIC_X mic_y:=$MIC_Y mic_z:=$MIC_Z mic_yaw_deg:=$MIC_YAW_DEG"
 EXTRA_STR=""
 [[ ${#EXTRA[@]} -gt 0 ]] && EXTRA_STR=$(printf '%q ' "${EXTRA[@]}")

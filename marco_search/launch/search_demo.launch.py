@@ -50,6 +50,8 @@ ARGS = [
     ("camera_python", "auto", "person_node interpreter: auto = <repo>/rgbd/.venv/bin/python if it exists "
      "(it has CUDA torch, ultralytics, pyrealsense2), system = ROS's python3, or a path"),
     ("yolo_device", "", "person_node YOLO device: empty = params file, cpu, or 0 for the Jetson GPU"),
+    ("yolo_trt", "", "person_node: true = TensorRT FP16 engine (needs yolo_device:=0; built next to the weights "
+     "on first use, ~9 min), false = PyTorch, empty = params file"),
     ("device", "", "marco_audio: sound device name part or index (empty = find the ReSpeaker)"),
     ("keywords", "auto", "marco_audio: auto / true / false (Vosk keyword spotting)"),
     ("polo_trigger_db", "10",
@@ -170,6 +172,12 @@ def _setup(context):
                           sim_person_y=_number(context, "child_y"))
         if _text(context, "yolo_device"):
             person["device"] = _text(context, "yolo_device")
+        if _text(context, "yolo_trt"):
+            trt = _flag(context, "yolo_trt")
+            person["tensorrt"] = trt
+            if trt:
+                person["half"] = True                  # the FP16 engine: same people, half the time
+                notes.append("person_node: YOLO as a TensorRT FP16 engine")
         python = _camera_python(context, sim)
         if python:
             notes.append(f"person_node runs on {python}")

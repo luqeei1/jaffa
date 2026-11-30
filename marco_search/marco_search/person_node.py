@@ -15,6 +15,14 @@ Sources (parameter `source`):
   realsense  RealSense D435i through pyrealsense2 (rgbd/sources/RealSenseSource) + YOLO.
   sim        no camera: a simulated person standing at (sim_person_x, sim_person_y) in the map,
              reported when it is inside the camera's view (TF map -> camera frame). For dry runs.
+
+YOLO backend (realsense only):
+  device:=0 tensorrt:=true  TensorRT engine on the Jetson GPU (about 22 ms vs 45 ms for PyTorch on the
+                            Orin). The engine <weights>_<imgsz>_<fp16|fp32>.engine is built next to the
+                            weights on first use (about 9 minutes; run_demo.sh builds it beforehand) and
+                            loaded after that. If TensorRT fails, the node falls back to PyTorch on the
+                            same device instead of losing the camera.
+  half:=true                FP16 (GPU only; picks the FP16 engine with tensorrt).
 """
 import math
 import threading
@@ -64,6 +72,8 @@ class PersonNode(Node):
         # "0" (Jetson GPU) arrives as an integer from the launch file / -p device:=0: accept any type.
         self.device = str(self.declare_parameter(
             "device", "cpu", ParameterDescriptor(dynamic_typing=True)).value).strip()
+        self.tensorrt = bool(p("tensorrt", False))
+        self.half = bool(p("half", False))
         self.width, self.height, self.fps = p("width", 640), p("height", 480), p("fps", 30)
         self.publish_image = p("publish_image", True)
         self.image_period = 1.0 / max(0.1, p("image_rate_hz", 2.0))
@@ -164,11 +174,9 @@ class PersonNode(Node):
                 self.stop.wait(3.0)
 
     def realsense_loop(self):
-        from rgbd.core import DetectorConfig, PersonDetector, Pipeline, PipelineConfig
+        from rgbd.core import Pipeline, PipelineConfig
         from rgbd.sources import RealSenseSource
-        self.get_logger().info(f"Loading YOLO {self.model_path} (imgsz {self.imgsz}, device {self.device})")
-        detector = PersonDetector(DetectorConfig(model_path=self.model_path, conf=self.conf,
-                                                 imgsz=self.imgsz, device=self.device))
+        detector = self.load_detector()
         pipeline = Pipeline(detector, PipelineConfig(max_range_m=self.max_range))
         cv2 = None
         if self.publish_image:
@@ -199,6 +207,33 @@ class PersonNode(Node):
                 if cv2 is not None and now - self.last_image >= self.image_period:
                     self.last_image = now
                     self.publish_annotated(cv2, color, evidence, stamp, pipeline.last_detect_ms)
+
+    def load_detector(self):
+        """YOLO as asked (TensorRT or PyTorch). If TensorRT cannot be used (no GPU, TensorRT not
+        installed, engine build failed), fall back to PyTorch on the same device for this run."""
+        from rgbd.core import DetectorConfig, PersonDetector
+
+        def make(tensorrt):
+            what = "TensorRT" if tensorrt else "PyTorch"
+            self.get_logger().info(f"Loading YOLO {self.model_path} ({what}, imgsz {self.imgsz}, "
+                                   f"device {self.device}{', FP16' if self.half and self.device != 'cpu' else ''})")
+            return PersonDetector(DetectorConfig(model_path=self.model_path, conf=self.conf, imgsz=self.imgsz,
+                                                 device=self.device, half=self.half, tensorrt=tensorrt))
+
+        detector = None
+        if self.tensorrt:
+            try:
+                detector = make(True)
+            except Exception as e:
+                self.get_logger().error(f"TensorRT failed ({e!r}): using PyTorch instead (about 2x slower)")
+                self.tensorrt = False          # do not try again on a camera reconnect
+        if detector is None:
+            detector = make(False)
+        self.get_logger().info(f"YOLO backend: {detector.backend} on {detector.device}"
+                               + (" FP16" if detector.half else "")
+                               + (f" [{detector.model_path}, imgsz {detector.imgsz}]" if detector.tensorrt else "")
+                               + ("  (engine built this run)" if detector.engine_built else ""))
+        return detector
 
     def publish_annotated(self, cv2, color, evidence, stamp, detect_ms):
         image = color.copy()

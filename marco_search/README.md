@@ -73,6 +73,12 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
    (`rgbd/requirements.txt`). It also needs YOLO weights. The node looks for `rgbd/scripts/yolo26n.pt`,
    then `~/marco_ws/models/yolo26n.pt`. If neither exists, Ultralytics downloads the weights, which
    needs internet.
+   **TensorRT (faster YOLO).** On the Orin, YOLO takes 22 ms per frame as a TensorRT FP16 engine
+   against 45 ms in PyTorch. Install TensorRT once (`rgbd/README.md`, section TensorRT). `run_demo.sh`
+   uses it by default and builds the engine (`yolo26n_640_fp16.engine`, next to the weights) before
+   it starts anything, if the engine is missing. That takes about 9 minutes, once. Delete the engine
+   after a JetPack upgrade. `YOLO_TRT=0 run_demo.sh` runs PyTorch instead. If TensorRT fails at run
+   time, `person_node` logs an error and falls back to PyTorch on the GPU.
 4. **Foxglove.** Install the bridge once with `sudo apt install ros-humble-foxglove-bridge`.
 5. **Build.** Build in `~/marco_ws`, where the repo is cloned into `src/jaffa`:
 
@@ -104,7 +110,8 @@ ros2 run p3at_real run_slam.sh demo lidar_x:=0.23 lidar_z:=0.62   # lidar mount 
 ros2 launch p3at_real nav.launch.py
 
 # Terminal 3: ears, voice, camera, belief map, search loop, goto_point and the Foxglove bridge.
-ros2 launch marco_search search_demo.launch.py yolo_device:=0      # mounts default to mounting.txt
+ros2 launch marco_search search_demo.launch.py yolo_device:=0 yolo_trt:=true   # mounts default to mounting.txt
+# yolo_trt:=true builds the engine on first use (~9 min, camera blind meanwhile); run_demo.sh builds it first.
 
 # Start the search (or press "Start search" in Foxglove).
 ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
@@ -204,6 +211,7 @@ to need changing:
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
 | `planner.standoff_m` | 1.0 | How close Marco drives to the believed position |
 | `person_node.imgsz` / `device` | 640 / cpu | YOLO speed on the Jetson (480, or `"0"` for the GPU) |
+| `person_node.tensorrt` / `half` | false / false | TensorRT FP16 engine on the GPU, about 2x faster (launch `yolo_trt:=true`; `run_demo.sh` sets it) |
 | `belief_node.miss_p_detect` | 0.5 | How strongly "nobody seen" counts |
 | `belief_node.accept_unclassified` | false | Launch argument `any_sound:=true` |
 
