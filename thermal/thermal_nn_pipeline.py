@@ -118,6 +118,19 @@ class SensorDetection:
         self.confidence, self.label = confidence, label
 
 
+def detections_to_upright(detections, quarter_turns_cw=0):
+    """DepthAI detections from an upright model input -> detections in the upright image
+    (letterbox removed, not turned back): for showing the image the right way up."""
+    if quarter_turns_cw % 2 == 0:
+        return list(detections)
+    scale, x0 = _letterbox(quarter_turns_cw)
+    inner_w = MODEL_H * scale
+    clip = lambda v: float(min(max(v, 0.0), 1.0))
+    return [SensorDetection(clip((d.xmin * MODEL_W - x0) / inner_w), clip(d.ymin),
+                            clip((d.xmax * MODEL_W - x0) / inner_w), clip(d.ymax),
+                            confidence=d.confidence, label=getattr(d, "label", 0)) for d in detections]
+
+
 def detections_to_sensor(detections, quarter_turns_cw=0):
     """DepthAI detections from an upright model input -> detections in the raw sensor image."""
     if quarter_turns_cw % 4 == 0:
@@ -168,6 +181,9 @@ def build_pipeline(pipeline, fps=25.0, quarter_turns_cw=0):
     # Linking a host node's output into a device node makes DepthAI stream it to the camera.
     nn = pipeline.create(ParsingNeuralNetwork).build(to_bgr.out, dai.NNModelDescription(MODEL_SLUG))
     nn.getParser(0).setConfidenceThreshold(DEVICE_CONF_FLOOR)
+    # The NN input comes from a host node, so the on-device parser cannot read the input tensor
+    # size and (depthai 3.12) falls back to 416x416, decoding the boxes at the wrong scale.
+    nn.getParser(0).setInputImageSize(MODEL_W, MODEL_H)
 
     q_temp = thermal.temperature.createOutputQueue(maxSize=8, blocking=False)
     q_det = nn.out.createOutputQueue(maxSize=8, blocking=False)

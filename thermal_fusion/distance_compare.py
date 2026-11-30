@@ -522,12 +522,12 @@ class LatestRGBD(threading.Thread):
     def __init__(self, source):
         super().__init__(daemon=True)
         self.source, self.latest, self.error = source, None, None
-        self._lock, self._stop = threading.Lock(), threading.Event()
+        self._lock, self._stop_event = threading.Lock(), threading.Event()   # not _stop: that name is Thread._stop()
         self.count = 0
 
     def run(self):
         try:
-            while not self._stop.is_set():
+            while not self._stop_event.is_set():
                 got = self.source.read()
                 if got is None:
                     break
@@ -543,7 +543,7 @@ class LatestRGBD(threading.Thread):
         return out
 
     def stop(self):
-        self._stop.set()
+        self._stop_event.set()
 
 
 def main():
@@ -553,6 +553,9 @@ def main():
                         help=f"thermal YOLO confidence threshold (default {THERMAL_CONF})")
     parser.add_argument("--no-smooth", action="store_true", help="thermal YOLO boxes without temporal smoothing")
     parser.add_argument("--headless", type=int, default=0, metavar="N", help="no window: print N frames and exit")
+    parser.add_argument("--stream", nargs="?", type=int, const=8080, metavar="PORT",
+                        help="serve the view to a browser on PORT (default 8080) instead of a window; "
+                             "on Linux this is switched on automatically when there is no display")
     parser.add_argument("--no-log", action="store_true", help="do not write logs/distance_<time>.csv")
     parser.add_argument("--device", default="auto",
                         help="RGB YOLO device: 'auto' (default: GPU if PyTorch sees one, else CPU), "
@@ -562,6 +565,10 @@ def main():
                         help="RGB YOLO weights (default: yolo26n.pt from the RGB-D folder); "
                              "a TensorRT .engine exported on the Jetson also works (with --device cuda)")
     args = parser.parse_args()
+    if (not args.headless and args.stream is None and sys.platform.startswith("linux")
+            and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))):
+        print("No display found (e.g. SSH session): streaming to the browser instead of opening a window.")
+        args.stream = 8080
 
     import depthai as dai
     from core import DetectorConfig, PersonDetector, Pipeline
@@ -603,6 +610,11 @@ def main():
         log_writer.writeheader()
         print(f"logging every distance to {log_path} (l pauses)")
     window = "distance: RGB YOLO vs thermal YOLO"
+    server = None
+    if args.stream is not None and not args.headless:
+        from scripts.stream import MjpegServer     # rgbd/scripts/stream.py (rgbd/ is on sys.path)
+        server = MjpegServer(port=args.stream)
+        print("Streaming to the browser (Ctrl+C to stop; keys don't work here): " + "  or  ".join(server.urls()))
     with dai.Pipeline(True) as dpipe, RealSenseSource() as rgbd:
         q_temp, q_det = tnn.build_pipeline(dpipe, quarter_turns_cw=turns)
         pairer = tnn.FramePairer()
@@ -637,7 +649,7 @@ def main():
                 if got is not None:
                     rgb_frame = got
                 if temp_c is None or got is None:      # process once per new RGB-D frame
-                    key = cv2.waitKey(1) & 0xFF if not args.headless and frame_no else 255
+                    key = cv2.waitKey(1) & 0xFF if not args.headless and server is None and frame_no else 255
                     if key == ord("q"):
                         break
                     time.sleep(0.002)
@@ -662,6 +674,9 @@ def main():
                     continue
                 view = draw(temp_c, color, frame, gt, n_logged if log_writer and not log_paused else None, dt_ms,
                             turns)
+                if server is not None:
+                    server.publish(view)
+                    continue
                 cv2.imshow(window, view)
                 key = cv2.waitKey(1) & 0xFF
                 if key == ord("q") or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
@@ -680,12 +695,17 @@ def main():
                 elif key == ord("l") and log_writer is not None:
                     log_paused = not log_paused
                     print(f"logging {'paused' if log_paused else 'resumed'} ({n_logged} rows so far)")
+        except KeyboardInterrupt:
+            print("Stopped.")
         finally:
             reader.stop()
+            if server is not None:
+                server.close()
             if log_writer is not None:
                 log_file.close()
                 summarise(log_path)
-            cv2.destroyAllWindows()
+            if server is None:
+                cv2.destroyAllWindows()
         reader.join(timeout=2.0)
 
 
