@@ -46,7 +46,7 @@ Usage (from the fusion folder):
   python distance_compare.py --headless 30            # no window: print 30 frames (testing)
   python distance_compare.py --half                   # Jetson: RGB YOLO on the GPU ('auto') in FP16
   python distance_compare.py --device cpu             # force the CPU
-  python distance_compare.py --device cuda --weights yolo26n.engine   # Jetson, TensorRT engine
+  python distance_compare.py --trt --half             # Jetson: RGB YOLO as a TensorRT FP16 engine (built on first run)
 """
 
 import argparse
@@ -563,7 +563,10 @@ def main():
     parser.add_argument("--half", action="store_true", help="RGB YOLO in FP16 (GPU only, ignored on CPU)")
     parser.add_argument("--weights", default=None,
                         help="RGB YOLO weights (default: yolo26n.pt from the RGB-D folder); "
-                             "a TensorRT .engine exported on the Jetson also works (with --device cuda)")
+                             "a TensorRT .engine built on this Jetson is used as TensorRT")
+    parser.add_argument("--trt", action="store_true",
+                        help="RGB YOLO as a TensorRT engine (GPU only), built from the weights on first use "
+                             "and cached next to them as <name>_640_<fp16|fp32>.engine (--half picks FP16)")
     args = parser.parse_args()
     if (not args.headless and args.stream is None and sys.platform.startswith("linux")
             and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))):
@@ -592,9 +595,12 @@ def main():
     if not args.weights and not os.path.exists(weights):
         weights = "yolo26n.pt"
     print(f"Loading RGB YOLO {weights} ...")
-    detector = PersonDetector(DetectorConfig(model_path=weights, device=args.device, half=args.half))
-    print(f"  RGB YOLO device: {detector.device}" + (" (FP16)" if detector.half else "")
-          + ("  (--half ignored: FP16 needs a GPU)" if args.half and not detector.half else ""))
+    detector = PersonDetector(DetectorConfig(model_path=weights, device=args.device, half=args.half,
+                                             tensorrt=args.trt))
+    print(f"  RGB YOLO device: {detector.device}, {detector.backend}" + (" (FP16)" if detector.half else "")
+          + (f" [{detector.model_path}]" if detector.tensorrt else "")
+          + ("  (--half ignored: " + ("engine built for FP32)" if detector.tensorrt else "FP16 needs a GPU)")
+             if args.half and not detector.half else ""))
     pipeline = Pipeline(detector)
     smoother = None if args.no_smooth else BoxSmoother()
 

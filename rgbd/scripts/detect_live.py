@@ -5,6 +5,7 @@ Run from the Human_detection folder:
     python -m scripts.detect_live --bag out.db3    # playback
     python -m scripts.detect_live --print          # also print each FrameEvidence to the console
     python -m scripts.detect_live --device cuda --half    # GPU, FP16 (default device "auto" = GPU if available)
+    python -m scripts.detect_live --trt --half     # TensorRT FP16 engine (built + cached on first run)
     python -m scripts.detect_live --stream --depth # no window: view in a browser at http://localhost:8080/
 
 Green box = POSITION (3D from depth), orange box = BEARING (direction only).
@@ -97,6 +98,10 @@ def main():
     parser.add_argument("--device", default=defaults.device,
                         help='inference device: "auto" (GPU if available), "cpu", "cuda", "cuda:0", ...')
     parser.add_argument("--half", action="store_true", help="FP16 inference (GPU only, ignored on CPU)")
+    parser.add_argument("--trt", action="store_true",
+                        help="run the model as a TensorRT engine (GPU only): built from --model at --imgsz "
+                             "(and --half) on first use and cached as <name>_<imgsz>_<fp16|fp32>.engine; "
+                             "a --model ending in .engine is used directly")
     parser.add_argument("--bag", help="play back this recording (.db3 or .bag) instead of the live camera")
     parser.add_argument("--print", dest="print_dets", action="store_true",
                         help="print the whole FrameEvidence every frame, including empty frames")
@@ -111,12 +116,15 @@ def main():
         args.stream = 8080
 
     config = DetectorConfig(model_path=args.model, conf=args.conf, imgsz=args.imgsz,
-                            device=args.device, half=args.half)
+                            device=args.device, half=args.half, tensorrt=args.trt)
     print(f"Loading {config.model_path} (conf={config.conf}, imgsz={config.imgsz})...")
     detector = PersonDetector(config)
-    print(f"Device: {detector.device}" + ("  (FP16)" if detector.half else ""))
+    print(f"Device: {detector.device}, {detector.backend}" + ("  (FP16)" if detector.half else "")
+          + (f"  [{detector.model_path}, imgsz {detector.imgsz}]" if detector.tensorrt else ""))
     if args.half and not detector.half:
-        print("  --half ignored: FP16 needs a GPU")
+        print("  --half ignored: " + ("this engine was built for FP32" if detector.tensorrt else "FP16 needs a GPU"))
+    if detector.tensorrt and detector.imgsz != args.imgsz:
+        print(f"  --imgsz {args.imgsz} ignored: the engine was built for {detector.imgsz}")
     pipeline = Pipeline(detector)
     loc_config = pipeline.config.localise
 

@@ -64,6 +64,7 @@ python -m scripts.detect_live --bag recordings\test.db3   # person detection on 
 python -m scripts.detect_live --model yolo26s.pt --conf 0.5 --imgsz 480   # other settings
 python -m scripts.detect_live --bag recordings\test.db3 --print           # also print 3D results
 python -m scripts.detect_live --device cuda --half    # GPU + FP16 (default device "auto" = GPU if available)
+python -m scripts.detect_live --trt --half            # Jetson: TensorRT FP16 engine (see "TensorRT" below)
 python -m scripts.detect_live --stream --depth        # no window: view in a browser at http://localhost:8080/
 
 python -m pytest tests -v                             # run the tests
@@ -76,6 +77,33 @@ python -m pytest tests -v                             # run the tests
 On the Jetson, use the venv that has the Jetson (CUDA) build of PyTorch: `source .venv/bin/activate` first. The system Python has no pyrealsense2 or GPU torch.
 
 The `recordings` folder must exist before you record (`mkdir recordings`). pyrealsense2 2.59 only records to `.db3` (a `.bag` path is refused), so recordings use that extension.
+
+## TensorRT (Jetson)
+
+`--trt` runs the detector as a TensorRT engine instead of PyTorch. The first run builds
+`<model>_<imgsz>_<fp16|fp32>.engine` next to the weights (a few minutes), and later runs load it. `--half` picks
+FP16, which is what you want on the Jetson. An engine is fixed to its input size and precision, so `--imgsz`/`--half`
+are read back from the engine, and `--model` can also point at an `.engine` directly. Engines only run on the GPU
+model and TensorRT version they were built with, so they are not in git (`*.engine`). Rebuild after a JetPack or
+TensorRT upgrade by deleting the file, or with `python -m scripts.build_engine`, which builds and then times it.
+
+```bash
+python -m scripts.build_engine                  # optional: build yolo26n_640_fp16.engine now + benchmark
+python -m scripts.detect_live --trt --half
+python ../thermal_fusion/distance_compare.py --trt --half   # same flags for the RGB YOLO there
+```
+
+In code: `PersonDetector(DetectorConfig(tensorrt=True, half=True))`; `detector.backend` says which one is running.
+
+One-time setup on the Jetson (JetPack 6 ships TensorRT 10.3 in NVIDIA's apt repo, not in the base image):
+
+```bash
+sudo apt install python3-libnvinfer             # TensorRT runtime + ONNX parser + Python bindings
+# the venv has no system site-packages: link the bindings into it
+SP=.venv/lib/python3.10/site-packages
+ln -s /usr/lib/python3.10/dist-packages/tensorrt* $SP/
+pip install "onnx>=1.12,<2"                     # only needed to build engines
+```
 
 ## Viewer controls
 
