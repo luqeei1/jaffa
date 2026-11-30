@@ -103,7 +103,7 @@ def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_r
     return likelihood
 
 
-def audio_map_likelihood(observation, mic_xy, mic_yaw, max_reliability=0.8):
+def audio_map_likelihood(observation, mic_xy, mic_yaw, max_reliability=0.8, min_confidence=0.4):
     """Sid's audio_likelihood for a SoundEvent already turned into an AudioObservation.
 
     Reliability (how much the wedge counts against uniform clutter) is the direction confidence,
@@ -111,7 +111,8 @@ def audio_map_likelihood(observation, mic_xy, mic_yaw, max_reliability=0.8):
     """
     reliability = float(min(max_reliability, observation.confidence))
     likelihood, used = sf.audio_likelihood(observation, robot_xy=np.asarray(mic_xy, dtype=float),
-                                           robot_yaw=float(mic_yaw), reliability=reliability)
+                                           robot_yaw=float(mic_yaw), reliability=reliability,
+                                           min_confidence=float(min_confidence))
     return (likelihood if used else None), wrap(mic_yaw + observation.bearing_rad)
 
 

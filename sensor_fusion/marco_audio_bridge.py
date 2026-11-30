@@ -9,14 +9,18 @@ from .sensor_fusion import (
 )
 
 
-def sound_observation(event, accept_unclassified=True):
-    """Adapt a SoundEvent with a usable bearing and an allowed sound type."""
+def sound_observation(event, accept_unclassified=True, min_confidence=0.5):
+    """Adapt a SoundEvent with a usable bearing and an allowed sound type.
+
+    min_confidence: lowest direction confidence accepted. A recognised "polo" with a weak
+    bearing is still evidence; audio_likelihood already weights it by its confidence.
+    """
     keyword = event.keyword.strip().lower()
     unclassified = accept_unclassified and event.type == "sound" and not keyword
     if keyword != "polo" and not unclassified:
         return None
     if (not math.isfinite(event.azimuth) or not 0 < event.azimuth_std < math.pi
-            or not 0.5 <= event.confidence <= 1.0):
+            or not min_confidence <= event.confidence <= 1.0):
         return None
     return AudioObservation(
         bearing_rad=event.azimuth, std_rad=event.azimuth_std, confidence=event.confidence,

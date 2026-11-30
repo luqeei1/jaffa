@@ -4,6 +4,7 @@
                      settle: cancel the goal, let the robot stop             |
                      call:   camera on, say "Marco", wait for the clip to end|
                      listen: hear "Polo" (+ keyword-spotter delay)           |
+                             no clear Polo -> call again (at most marco_max_calls)
                      update: camera off, wait for the belief map             |
                      decide: planner -> goal (or stay and sense again) ------+
           MOVE: drive for at most move_period_s (5 s), or until arrived / failed -> SENSE
@@ -34,6 +35,9 @@ class SearchConfig:
     speech_start_timeout_s: float = 1.5  # speech_node silent this long: listen anyway
     speech_max_s: float = 6.0
     listen_s: float = 3.0               # time for the child to answer after "Marco" ends
+    marco_max_calls: int = 3            # call "Marco" up to this many times per stop until a clear Polo
+    polo_sure_confidence: float = 0.5   # a Polo with this direction confidence ends the calling
+    polo_min_confidence: float = 0.15   # weaker sounds are not an answer at all (belief_node: same value)
     kws_delay_s: float = 1.3            # audio_node sends a keyword ~1.1 s after it was said
     belief_wait_s: float = 2.0          # wait this long for the belief map after sensing
     no_goal_pause_s: float = 1.0        # extra pause before calling again when there is no goal
@@ -64,6 +68,9 @@ class SearchMachine:
         self.sense_closed_at = 0.0
         self.belief_fresh = False
         self.close_count = 0
+        self.calls = 0                   # "Marco" calls at this stop
+        self.first_call_at = 0.0
+        self.best_polo = None            # best Polo direction confidence heard at this stop
         self.last_plan = {}
         self.found = None
         self._out = []
@@ -89,11 +96,15 @@ class SearchMachine:
             self.goal = None
         if state == SETTLE:
             self.settle_until = now + self.cfg.settle_s + pause
+            self.calls, self.best_polo = 0, None
         elif state == CALL:
-            self.cycle += 1
+            if self.calls == 0:          # first call of this stop: a new cycle, camera on
+                self.cycle += 1
+                self.close_count = 0
+                self.first_call_at = now
+                self._emit("sensing", on=True)
+            self.calls += 1
             self.speech_seen = False
-            self.close_count = 0
-            self._emit("sensing", on=True)
             if self.cfg.call_marco:
                 self._emit("say", clip=self.cfg.marco_clip)
         elif state == LISTEN:
@@ -146,6 +157,18 @@ class SearchMachine:
         self.speech_active = bool(active)
         if active and self.state == CALL:
             self.speech_seen = True
+        return self._flush()
+
+    def on_polo(self, confidence, onset, now):
+        """A Polo from audio_node: direction confidence (0..1) and when the sound started."""
+        if self.state not in (CALL, LISTEN) or onset < self.first_call_at - 0.3:
+            return self._flush()             # not an answer to this stop's calls
+        if confidence < self.cfg.polo_min_confidence:
+            self._log(f"Polo too unclear to use (direction confidence {confidence:.2f})")
+            return self._flush()
+        self.best_polo = max(confidence, self.best_polo or 0.0)
+        sure = confidence >= self.cfg.polo_sure_confidence
+        self._log(f"Polo heard (direction confidence {confidence:.2f})" + ("" if sure else ": not sure"))
         return self._flush()
 
     def on_belief(self, trigger, stamp, now):
@@ -214,7 +237,17 @@ class SearchMachine:
             elif waited > c.speech_max_s:
                 self._go(LISTEN, now, "Marco clip ran long: listening")
         elif self.state == LISTEN and now >= self.listen_until:
-            self._go(UPDATE, now, "listening done: updating the belief map")
+            best = self.best_polo
+            if best is not None and best >= c.polo_sure_confidence:
+                self._go(UPDATE, now, f"Polo heard (confidence {best:.2f}): updating the belief map")
+            elif c.call_marco and self.calls < c.marco_max_calls:
+                heard = "no Polo heard" if best is None else f"Polo not clear (confidence {best:.2f})"
+                self._go(CALL, now, f"{heard}: calling Marco again ({self.calls + 1}/{c.marco_max_calls})")
+            elif not c.call_marco:
+                self._go(UPDATE, now, "looking done: updating the belief map")
+            else:
+                heard = "no Polo" if best is None else f"only an unclear Polo (confidence {best:.2f})"
+                self._go(UPDATE, now, f"{heard} after {self.calls} calls: carrying on with the camera")
         elif self.state == UPDATE and (self.belief_fresh or now - self.since >= c.belief_wait_s):
             self._decide(now, robot_pose)
         elif self.state == MOVE:
@@ -245,6 +278,7 @@ class SearchMachine:
         return {
             "state": self.state, "phase": PHASE[self.state], "reason": self.reason,
             "cycle": self.cycle, "in_state_s": round(now - self.since, 1),
+            "marco_calls": self.calls, "best_polo": self.best_polo,
             "goal": None if self.goal is None else {
                 "xy": [round(self.goal.x, 2), round(self.goal.y, 2)], "mode": self.goal.mode,
                 "acknowledged": self.goal_acked},

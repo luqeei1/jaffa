@@ -61,6 +61,9 @@ ARGS = [
      "which direction finder fills the message: gcc_phat_robust, gcc_phat or srp_phat"),
     ("min_confidence", "0.0",
      "sounds whose direction scores below this (0 to 1) are not published"),
+    ("trigger_db", "0.0",
+     "how many dB above the room's background a sound must be to count. 0 = automatic (20). "
+     "Lower = more sensitive (10 hears a normal voice from 2-3 m)"),
     ("min_db", "0.0",
      "sounds quieter than this (dBFS, a negative number such as -60) are ignored. 0 = automatic"),
     ("yaw_offset_deg", "0.0",
@@ -148,6 +151,7 @@ def _setup(context, *args, **kwargs):
         "yaw_offset_deg": yaw_offset_deg,
         "min_confidence": _number(context, "min_confidence"),
         "min_db": _number(context, "min_db"),
+        "trigger_db": _number(context, "trigger_db"),
     }
     device = _text(context, "device")
     if device:                                   # empty = let audio_node find the board by name

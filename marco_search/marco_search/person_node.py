@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import rclpy
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from geometry_msgs.msg import Point, Vector3
 from rclpy.node import Node
@@ -60,7 +61,9 @@ class PersonNode(Node):
         self.model_path = find_model(p("model_path", ""))
         self.conf = p("conf", 0.3)
         self.imgsz = p("imgsz", 640)
-        self.device = p("device", "cpu")
+        # "0" (Jetson GPU) arrives as an integer from the launch file / -p device:=0: accept any type.
+        self.device = str(self.declare_parameter(
+            "device", "cpu", ParameterDescriptor(dynamic_typing=True)).value).strip()
         self.width, self.height, self.fps = p("width", 640), p("height", 480), p("fps", 30)
         self.publish_image = p("publish_image", True)
         self.image_period = 1.0 / max(0.1, p("image_rate_hz", 2.0))

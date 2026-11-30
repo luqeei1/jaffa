@@ -18,6 +18,8 @@ belief_node:
     polo_requires_sensing: true     # only Polos that start while the robot is sensing (answers to "Marco")
     sensing_margin_s: 0.3
     audio_max_reliability: 0.8      # cap on how much one bearing counts against uniform clutter
+    polo_min_confidence: 0.15       # a recognised Polo with a weaker direction than this is ignored.
+                                    # Weak bearings count weakly anyway (reliability = confidence)
     # Camera
     camera_min_confidence: 0.4
     camera_outside_sensing: true    # people seen while driving also count (every camera_update_period_s)
@@ -61,7 +63,10 @@ search_manager:
       found_clip: found_you
       speech_start_timeout_s: 1.5
       speech_max_s: 6.0
-      listen_s: 3.0                 # how long the child has to answer after "Marco"
+      listen_s: 3.7                 # how long the child has to answer after "Marco" (+ kws_delay = 5 s)
+      marco_max_calls: 3            # no clear Polo within the 5 s: call "Marco" again, at most 3 calls per stop
+      polo_sure_confidence: 0.5     # a Polo at least this confident ends the calling at once
+      polo_min_confidence: 0.15     # weaker = not an answer (keep equal to belief_node.polo_min_confidence)
       kws_delay_s: 1.3              # audio_node publishes a keyword ~1.1 s after it was spoken
       belief_wait_s: 2.0
       no_goal_pause_s: 1.0

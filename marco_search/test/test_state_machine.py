@@ -9,10 +9,11 @@ def kinds(actions):
     return [k for k, _ in actions if k != "log"]
 
 
-def machine(goal=(2.0, 0.0)):
+def machine(goal=(2.0, 0.0), **config):
     plan = lambda pose: ((SimpleNamespace(x=goal[0], y=goal[1], mode="explore", reason="test"), {})  # noqa: E731
                          if goal else (None, {"reason": "nothing"}))
-    return SearchMachine(SearchConfig(), plan)
+    config.setdefault("marco_max_calls", 1)      # the timing tests below: one call per stop
+    return SearchMachine(SearchConfig(**config), plan)
 
 
 def run_to_move(m, t=0.0):
@@ -132,3 +133,79 @@ def test_stop_command_goes_idle():
     run_to_move(m)
     a = m.command("stop", 10)
     assert m.state == IDLE and "cancel_goal" in kinds(a)
+
+
+# ---- Marco / Polo retries (states.md: no answer within T -> call again, at most 3 times) ----------
+LISTEN_END = 3.0 + 1.3 + 0.01      # listen_s + kws_delay_s in SearchConfig()
+
+
+def call_and_listen(m, t):
+    """From CALL: the clip plays (1 s), then the listen window runs out. Returns the time after."""
+    assert m.state == CALL
+    m.on_speech(True, t + 0.1)
+    m.on_speech(False, t + 1.0)
+    m.tick(t + 1.1, (0, 0, 0))
+    assert m.state == LISTEN
+    return t + 1.1
+
+
+def start_calling(m, t=0.0):
+    m.command("start", t)
+    m.tick(t + 1.0, (0, 0, 0))
+    return t + 1.0
+
+
+def test_no_polo_calls_three_times_then_carries_on():
+    m = machine(marco_max_calls=3)
+    t = start_calling(m)
+    says = 1
+    for call in (1, 2, 3):
+        t = call_and_listen(m, t)
+        a = m.tick(t + LISTEN_END, (0, 0, 0))
+        t += LISTEN_END
+        says += kinds(a).count("say")
+        assert m.calls == min(call + 1, 3)           # the next call has already started
+        assert m.state == (CALL if call < 3 else UPDATE)
+    assert says == 3 and m.cycle == 1                # three calls, still one stop
+    assert "after 3 calls" in m.reason
+
+
+def test_clear_polo_after_first_call_stops_calling():
+    m = machine(marco_max_calls=3)
+    t = call_and_listen(m, start_calling(m))
+    m.on_polo(0.8, t + 0.5, t + 1.6)
+    m.tick(t + LISTEN_END, (0, 0, 0))
+    assert m.state == UPDATE and m.calls == 1
+
+
+def test_unclear_polo_calls_again_and_counts_late_answers():
+    m = machine(marco_max_calls=3)
+    t = call_and_listen(m, start_calling(m))
+    m.on_polo(0.3, t + 0.5, t + 1.6)                 # heard, but not sure
+    a = m.tick(t + LISTEN_END, (0, 0, 0))
+    assert m.state == CALL and kinds(a) == ["say"]   # camera stays on: no second "sensing"
+    t += LISTEN_END
+    m.on_polo(0.9, t - 0.5, t + 0.4)                 # late answer to the first call still counts
+    t = call_and_listen(m, t)
+    m.tick(t + LISTEN_END, (0, 0, 0))
+    assert m.state == UPDATE and m.best_polo == 0.9
+
+
+def test_too_weak_polo_and_polo_outside_sensing_are_ignored():
+    m = machine(marco_max_calls=3)
+    m.on_polo(0.9, 0.0, 0.0)                         # IDLE: ignored
+    assert m.best_polo is None
+    t = call_and_listen(m, start_calling(m, 10.0))
+    m.on_polo(0.9, 5.0, t)                           # started before this stop's first call
+    m.on_polo(0.05, t + 0.5, t + 1.6)                # below polo_min_confidence
+    assert m.best_polo is None
+
+
+def test_found_while_calling_again():
+    m = machine(marco_max_calls=3)
+    t = call_and_listen(m, start_calling(m))
+    m.tick(t + LISTEN_END, (0, 0, 0))
+    assert m.state == CALL
+    m.on_person(True, 1.0, 0.9, t + LISTEN_END + 0.1)
+    m.on_person(True, 1.0, 0.9, t + LISTEN_END + 0.3)
+    assert m.state == FOUND

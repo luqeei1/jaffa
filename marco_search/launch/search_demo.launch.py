@@ -47,16 +47,25 @@ ARGS = [
     ("foxglove", "true", "start foxglove_bridge if it is installed"),
     ("foxglove_port", "8765", "foxglove_bridge port"),
     ("run_when", "sensing", "person_node: sensing (YOLO only while stopped) or always"),
+    ("camera_python", "auto", "person_node interpreter: auto = <repo>/rgbd/.venv/bin/python if it exists "
+     "(it has CUDA torch, ultralytics, pyrealsense2), system = ROS's python3, or a path"),
+    ("yolo_device", "", "person_node YOLO device: empty = params file, cpu, or 0 for the Jetson GPU"),
     ("device", "", "marco_audio: sound device name part or index (empty = find the ReSpeaker)"),
     ("keywords", "auto", "marco_audio: auto / true / false (Vosk keyword spotting)"),
+    ("polo_trigger_db", "10",
+     "marco_audio: dB above the room's background a sound needs to count (audio_node's own default is 20; "
+     "lower = hears quieter Polos)"),
     ("any_sound", "false", "true = any sound with a direction counts as Polo (use when Vosk is not installed)"),
-    ("mic_x", "0.15", "mic board position from base_link, metres forward"),
+    # Defaults = mounting.txt (2026-11-26), converted to base_link (robot centre at axle height,
+    # 0.11 m above the floor): 73 cm above the floor -> z 0.62.
+    ("mic_x", "-0.23", "mic board position from base_link, metres forward (mounting.txt: 23 cm back)"),
     ("mic_y", "0.0", "metres left"),
-    ("mic_z", "0.25", "metres up"),
-    ("mic_yaw_deg", "0.0", "direction the board's USB edge faces (0 = robot front, 90 = left)"),
-    ("cam_x", "0.20", "camera position from base_link, metres forward"),
-    ("cam_y", "0.0", "metres left"),
-    ("cam_z", "0.45", "metres up"),
+    ("mic_z", "0.62", "metres up"),
+    ("mic_yaw_deg", "0.0", "direction the board's USB edge faces (0 = robot front, 90 = left). "
+     "Check it: clap 2 m in front of the robot, mic_yaw_deg = minus the reported azimuth"),
+    ("cam_x", "0.265", "camera position from base_link, metres forward (mounting.txt: 26.5 cm)"),
+    ("cam_y", "-0.10", "metres left (mounting.txt: 10 cm right)"),
+    ("cam_z", "0.62", "metres up"),
     ("cam_yaw_deg", "0.0", "camera heading relative to the robot front (90 = looking left)"),
     ("cam_pitch_deg", "0.0", "camera tilt, positive = looking down"),
     ("child_x", "3.5", "sim only: where the simulated child hides (map frame)"),
@@ -89,6 +98,23 @@ def _have(package):
         return get_package_share_directory(package)
     except PackageNotFoundError:
         return None
+
+
+def _camera_python(context, sim):
+    """Interpreter for person_node, or None for the entry point's own python3."""
+    choice = _text(context, "camera_python")
+    if sim or choice in ("", "system"):
+        return None
+    if choice != "auto":
+        return os.path.expanduser(choice)
+    roots = [os.environ.get("JAFFA_ROOT", "")]
+    # with --symlink-install this file resolves into <repo>/marco_search/launch/
+    roots.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
+    for root in roots:
+        venv = os.path.join(os.path.expanduser(root), "rgbd", ".venv", "bin", "python") if root else ""
+        if venv and os.access(venv, os.X_OK):
+            return venv
+    return None
 
 
 def _setup(context):
@@ -128,7 +154,8 @@ def _setup(context):
         else:
             audio_args = {"mic_x": _text(context, "mic_x"), "mic_y": _text(context, "mic_y"),
                           "mic_z": _text(context, "mic_z"), "mic_yaw_deg": _text(context, "mic_yaw_deg"),
-                          "keywords": _text(context, "keywords")}
+                          "keywords": _text(context, "keywords"),
+                          "trigger_db": _text(context, "polo_trigger_db")}
             if _text(context, "device"):
                 audio_args["device"] = _text(context, "device")
             out.append(IncludeLaunchDescription(
@@ -141,12 +168,18 @@ def _setup(context):
         if sim:
             person.update(source="sim", sim_person_x=_number(context, "child_x"),
                           sim_person_y=_number(context, "child_y"))
+        if _text(context, "yolo_device"):
+            person["device"] = _text(context, "yolo_device")
+        python = _camera_python(context, sim)
+        if python:
+            notes.append(f"person_node runs on {python}")
         out.append(Node(package="marco_search", executable="person_node", name="person_node",
-                        output="screen", parameters=[params, person]))
+                        output="screen", parameters=[params, person], prefix=python))
     out.append(Node(package="marco_search", executable="belief_node", name="belief_node",
                     output="screen", parameters=[params, {"accept_unclassified": _flag(context, "any_sound")}]))
     out.append(Node(package="marco_search", executable="search_manager", name="search_manager",
-                    output="screen", parameters=[params, {"autostart": _flag(context, "autostart")}]))
+                    output="screen", parameters=[params, {"autostart": _flag(context, "autostart"),
+                                                          "accept_unclassified": _flag(context, "any_sound")}]))
 
     # ---- navigation interface -----------------------------------------------------------------
     if not sim and _flag(context, "goto"):

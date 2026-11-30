@@ -18,7 +18,7 @@ from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunch
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -39,6 +39,11 @@ RECORD_TOPICS = [
     '/marco/search/sensing', '/marco/belief/grid', '/marco/belief/estimate', '/marco/belief/summary',
     '/marco/speech/say', '/marco/speech/active', '/diagnostics',
 ]
+RAW_TOPICS = ['/unilidar/cloud', '/unilidar/imu']
+# record_raw:=false: everything above but the raw lidar cloud and IMU. Recording those costs the
+# recorder ~60 % of a core; with Nav2 and the marco_search demo also running, the lidar driver then
+# fell behind, dropped packets and RKO-LIO's pose ran away (26 Nov).
+LIGHT_TOPICS = [t for t in RECORD_TOPICS if t not in RAW_TOPICS]
 
 
 def default_run_dir():
@@ -73,6 +78,8 @@ def generate_launch_description():
         DeclareLaunchArgument('lio', default_value='true'),
         DeclareLaunchArgument('kiss', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
+        DeclareLaunchArgument('record_raw', default_value='true',
+                              description='false = leave /unilidar/cloud and /unilidar/imu out of the bag'),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([SHARE, 'launch', 'robot.launch.py'])),
@@ -108,9 +115,17 @@ def generate_launch_description():
         ]),
 
         ExecuteProcess(
-            condition=IfCondition(LaunchConfiguration('record')),
+            condition=IfCondition(PythonExpression(["'", LaunchConfiguration('record'), "' == 'true' and '",
+                                                    LaunchConfiguration('record_raw'), "' == 'true'"])),
             cmd=['ros2', 'bag', 'record', '--include-hidden-topics',
                  '-o', PathJoinSubstitution([run_dir, 'bag']), *RECORD_TOPICS],
+            output='screen',
+        ),
+        ExecuteProcess(
+            condition=IfCondition(PythonExpression(["'", LaunchConfiguration('record'), "' == 'true' and '",
+                                                    LaunchConfiguration('record_raw'), "' != 'true'"])),
+            cmd=['ros2', 'bag', 'record', '--include-hidden-topics',
+                 '-o', PathJoinSubstitution([run_dir, 'bag']), *LIGHT_TOPICS],
             output='screen',
         ),
         # nav_goals.csv + trajectory.csv: plain-text summaries that survive an unclean shutdown

@@ -73,6 +73,7 @@ class BeliefNode(Node):
         self.polo_requires_sensing = p("polo_requires_sensing", True)
         self.sensing_margin_s = p("sensing_margin_s", 0.3)
         self.audio_max_reliability = p("audio_max_reliability", 0.8)
+        self.polo_min_confidence = p("polo_min_confidence", 0.15)   # lowest direction confidence used
         self.camera_min_confidence = p("camera_min_confidence", 0.4)
         self.camera_outside_sensing = p("camera_outside_sensing", True)
         self.camera_update_period_s = p("camera_update_period_s", 2.0)
@@ -158,7 +159,8 @@ class BeliefNode(Node):
         stamp = Time.from_msg(event.header.stamp)
         t = stamp.nanoseconds * 1e-9
         what = event.keyword or event.type
-        observation = sound_observation(event, self.accept_unclassified)    # Sid's adapter
+        observation = sound_observation(event, self.accept_unclassified,     # Sid's adapter
+                                        min_confidence=self.polo_min_confidence)
         if observation is None:
             # audio_node sends every sound (claps, footsteps, motors): only a rejected Polo is news
             log = self.get_logger().info if event.keyword == "polo" else self.get_logger().debug
@@ -173,7 +175,7 @@ class BeliefNode(Node):
             return
         mic_x, mic_y, mic_yaw = core.planar_pose(matrix)
         likelihood, bearing = core.audio_map_likelihood(observation, (mic_x, mic_y), mic_yaw,
-                                                        self.audio_max_reliability)
+                                                        self.audio_max_reliability, self.polo_min_confidence)
         if likelihood is None:
             self.get_logger().info(f"Polo ignored by audio_likelihood (confidence {observation.confidence:.2f})")
             return

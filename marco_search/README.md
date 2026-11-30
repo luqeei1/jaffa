@@ -32,7 +32,7 @@ flowchart LR
 |---|---|---|
 | `SENSE/settle` | The goal is cancelled and the robot comes to rest | 0.8 s |
 | `SENSE/call` | The camera detector switches on and Marco says "Marco" | the 0.7 s clip |
-| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay | 3.0 + 1.3 s |
+| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 3 calls per stop, then carry on | 3.7 + 1.3 s per call |
 | `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
 | `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 5 s pass | at most 5 s |
 
@@ -60,10 +60,12 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
 
 ## Before the demo
 
-1. **Measure the sensor mounts.** Measure them from `base_link`, the robot centre at axle height,
-   in metres, with x forward, y left and z up. Pass them to the launch file. The defaults
-   (camera 0.20, 0, 0.45 and microphone 0.15, 0, 0.25) are only placeholders. A wrong yaw sends
-   the robot the wrong way.
+1. **Sensor mounts.** They are given from `base_link`, the robot centre at axle height (0.11 m
+   above the floor), in metres, with x forward, y left and z up. The defaults come from
+   `mounting.txt` (26 Nov): camera (0.265, -0.10, 0.62), microphone (-0.23, 0, 0.62) and, passed
+   to SLAM by `scripts/run_demo.sh`, lidar (0.23, 0, 0.62). The microphone's yaw is not measured:
+   clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`, and set
+   `mic_yaw_deg` to minus that angle in degrees. A wrong yaw sends the robot the wrong way.
 2. **Vosk.** For "Polo" to be recognised, Vosk and its model must be installed (marco_audio run
    sheet, section 10). Without it, launch with `any_sound:=true`, so that any sound with a
    direction counts as Polo.
@@ -96,13 +98,13 @@ source ~/marco_ws/install/setup.bash    # marco_audio, marco_search
 ```bash
 # Terminal 1: robot, lidar, odometry, SLAM and the run bag. Keep the robot still until
 # RKO-LIO prints "Odometry map frame initialized".
-ros2 run p3at_real run_slam.sh demo
+ros2 run p3at_real run_slam.sh demo lidar_x:=0.23 lidar_z:=0.62   # lidar mount from mounting.txt
 
 # Terminal 2: Nav2, once RTAB-Map is running.
 ros2 launch p3at_real nav.launch.py
 
 # Terminal 3: ears, voice, camera, belief map, search loop, goto_point and the Foxglove bridge.
-ros2 launch marco_search search_demo.launch.py cam_x:=0.20 cam_z:=0.45 mic_x:=0.15 mic_z:=0.25 mic_yaw_deg:=0
+ros2 launch marco_search search_demo.launch.py yolo_device:=0      # mounts default to mounting.txt
 
 # Start the search (or press "Start search" in Foxglove).
 ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
@@ -197,7 +199,8 @@ to need changing:
 | Setting | Default | Why change it |
 |---|---|---|
 | `search.move_period_s` | 5.0 | Stops to sense more or less often |
-| `search.listen_s` | 3.0 | Children who answer slowly |
+| `search.listen_s` | 3.7 | Children who answer slowly |
+| `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
 | `planner.standoff_m` | 1.0 | How close Marco drives to the believed position |
 | `person_node.imgsz` / `device` | 640 / cpu | YOLO speed on the Jetson (480, or `"0"` for the GPU) |

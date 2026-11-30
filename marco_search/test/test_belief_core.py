@@ -79,3 +79,23 @@ def test_optical_heading_of_forward_camera():
 def test_occupancy_values_scale_with_uniform():
     belief = np.full((10, 10), 1 / 100)
     assert np.all(core.to_occupancy_values(belief, 20) == 5)
+
+
+def test_weak_polo_bearing_is_used_but_counts_less_than_a_strong_one():
+    def polo(confidence):
+        return SimpleNamespace(keyword="polo", type="keyword", azimuth=math.radians(30),
+                               azimuth_std=math.radians(8), confidence=confidence)
+
+    assert sound_observation(polo(0.23)) is None                     # Sid's default cutoff, 0.5
+    assert sound_observation(polo(0.10), min_confidence=0.15) is None
+    peaks = {}
+    for confidence in (0.23, 0.9):
+        obs = sound_observation(polo(confidence), min_confidence=0.15)
+        likelihood, bearing = core.audio_map_likelihood(obs, (0.0, 0.0), 0.0, min_confidence=0.15)
+        assert likelihood is not None and bearing == pytest.approx(math.radians(30))
+        fusion = sf.BeliefMapFilter(diffusion_amount=0.0)
+        fusion.update(audio=likelihood)
+        s = core.summarise(fusion.belief)
+        assert abs(math.atan2(s["peak_xy"][1], s["peak_xy"][0]) - math.radians(30)) < math.radians(10)
+        peaks[confidence] = s["peak_ratio"]
+    assert 1.0 < peaks[0.23] < peaks[0.9]                           # weak evidence, same direction

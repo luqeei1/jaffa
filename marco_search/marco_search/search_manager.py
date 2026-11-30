@@ -14,6 +14,7 @@ Talks to:
               person_node runs YOLO then; belief_node accepts that window's Polo and camera.
   belief      /marco/belief/probability (BeliefGrid), /marco/belief/reset (Empty)
   camera      /marco/person/detections (found check)
+  ears        /marco/audio/sound_event: a Polo ends the calling; none (or an unclear one) = call again
   safety      /cmd_vel_mux/active (estop -> PAUSED)
   operator    /marco/search/command (String): start | stop | pause | reset
 
@@ -44,6 +45,7 @@ from std_msgs.msg import Bool, Empty, String
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
+from marco_audio_msgs.msg import SoundEvent
 from marco_search_msgs.msg import BeliefGrid, PersonDetections
 
 from .planner import Costmap, PlannerConfig, choose_goal
@@ -67,6 +69,7 @@ class SearchManager(Node):
         self.base_frame = p("base_frame", "base_link")
         self.autostart = p("autostart", False)
         self.use_costmap = p("use_costmap", True)
+        self.accept_unclassified = p("accept_unclassified", False)   # any_sound:=true: any sound = Polo
         self.search_cfg = declare_dataclass(self, "search", SearchConfig)
         self.planner_cfg = declare_dataclass(self, "planner", PlannerConfig)
         self.machine = SearchMachine(self.search_cfg, self.plan)
@@ -97,6 +100,7 @@ class SearchManager(Node):
         self.create_subscription(Bool, "/marco/speech/active", self.on_speech, 10)
         self.create_subscription(BeliefGrid, "/marco/belief/probability", self.on_belief, LATCHED)
         self.create_subscription(PersonDetections, "/marco/person/detections", self.on_person, 10)
+        self.create_subscription(SoundEvent, "/marco/audio/sound_event", self.on_sound, 20)
         self.create_subscription(String, "/goto/status", self.on_goto, 20)
         self.create_subscription(String, "/marco/belief/summary", self.on_summary, LATCHED)
         self.create_subscription(String, "/cmd_vel_mux/active", self.on_mux, LATCHED)
@@ -122,6 +126,11 @@ class SearchManager(Node):
         tr = t.transform
         self.last_seen["tf"] = self.now()
         return tr.translation.x, tr.translation.y, yaw_of(tr.rotation)
+
+    def on_sound(self, event):
+        keyword = event.keyword.strip().lower()
+        if keyword == "polo" or (self.accept_unclassified and event.type == "sound" and not keyword):
+            self.run(self.machine.on_polo(float(event.confidence), stamp_seconds(event.header.stamp), self.now()))
 
     def run(self, actions):
         for kind, data in actions:
@@ -287,6 +296,8 @@ class SearchManager(Node):
             "search", WARN if snap["state"] == "PAUSED" else OK, f"{snap['phase']}: {snap['reason']}", [
                 ("phase", snap["phase"]), ("cycle", snap["cycle"]), ("time in phase (s)", snap["in_state_s"]),
                 ("robot (x, y, heading deg)", snap["robot"]), ("sensing", snap["sensing"]),
+                ("Marco calls at this stop", f"{snap['marco_calls']}/{self.search_cfg.marco_max_calls}"),
+                ("best Polo at this stop", "-" if snap["best_polo"] is None else f"{snap['best_polo']:.2f}"),
                 ("goal", None if goal is None else f"{goal['xy']} {goal['mode']}"
                  + ("" if goal["acknowledged"] else " (waiting for goto_point)")),
                 ("last plan", plan.get("mode", "-") + ": " + str(plan.get("reason", "-"))),
