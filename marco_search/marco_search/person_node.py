@@ -6,6 +6,9 @@ Out:
                                   (also when nobody is seen), in the camera optical frame
   /marco/person/image/compressed  sensor_msgs/CompressedImage, the frame with its boxes drawn
                                   (for Foxglove's Image panel; needs OpenCV)
+  /marco/person/depth             sensor_msgs/Image 16UC1 (mm), depth aligned to colour, downsampled
+  /marco/person/depth/camera_info by depth_stride, for each processed frame (realsense only, and only
+                                  while someone subscribes): thermal_node takes its distances from it
 In:
   /marco/search/sensing           std_msgs/Bool (latched). With run_when:=sensing (default) YOLO
                                   only runs while the robot stops to sense, which keeps the
@@ -35,7 +38,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from geometry_msgs.msg import Point, Vector3
 from rclpy.node import Node
-from sensor_msgs.msg import CompressedImage
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import Bool
 from tf2_ros import Buffer, TransformListener
 
@@ -78,6 +81,8 @@ class PersonNode(Node):
         self.publish_image = p("publish_image", True)
         self.image_period = 1.0 / max(0.1, p("image_rate_hz", 2.0))
         self.jpeg_quality = p("jpeg_quality", 70)
+        self.publish_depth = p("publish_depth", True)       # only sent while someone subscribes
+        self.depth_stride = max(1, int(p("depth_stride", 2)))
         self.sim_person = np.array([p("sim_person_x", 3.0), p("sim_person_y", 1.0), p("sim_person_z", 0.7)])
         self.sim_hfov = math.radians(p("sim_hfov_deg", 69.0))
         self.sim_noise = p("sim_noise_m", 0.05)
@@ -93,6 +98,8 @@ class PersonNode(Node):
         self.stop = threading.Event()
         self.pub = self.create_publisher(PersonDetections, "/marco/person/detections", 10)
         self.image_pub = self.create_publisher(CompressedImage, "/marco/person/image/compressed", 2)
+        self.depth_pub = self.create_publisher(Image, "/marco/person/depth", 2)
+        self.depth_info_pub = self.create_publisher(CameraInfo, "/marco/person/depth/camera_info", 2)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
 
         if self.source == "sim":
@@ -204,6 +211,8 @@ class PersonNode(Node):
                 evidence = pipeline.process(color, depth_m, source.intrinsics, timestamp_ms, frame_number)
                 self.publish(evidence.detections, stamp, frame_number, evidence.h_fov,
                              pipeline.last_detect_ms, "rgbd")
+                if self.publish_depth and self.depth_pub.get_subscription_count() > 0:
+                    self.publish_depth_image(depth_m, source.intrinsics, stamp)
                 if cv2 is not None and now - self.last_image >= self.image_period:
                     self.last_image = now
                     self.publish_annotated(cv2, color, evidence, stamp, pipeline.last_detect_ms)
@@ -243,6 +252,28 @@ class PersonNode(Node):
                                + ("  (engine built this run)" if detector.engine_built else ""))
         return detector
 
+    def publish_depth_image(self, depth_m, intrinsics, stamp):
+        """Depth aligned to colour (same frame and stamp as the detections), downsampled, in mm."""
+        s = self.depth_stride
+        small = np.nan_to_num(np.asarray(depth_m, dtype=np.float32)[::s, ::s], nan=0.0)
+        mm = np.ascontiguousarray(np.clip(small * 1000.0, 0, 65535).astype(np.uint16))
+        header_stamp = stamp.to_msg()
+        img = Image()
+        img.header.stamp, img.header.frame_id = header_stamp, self.frame_id
+        img.height, img.width = mm.shape
+        img.encoding, img.is_bigendian, img.step = "16UC1", 0, mm.shape[1] * 2
+        img.data = mm.tobytes()
+        info = CameraInfo()
+        info.header = img.header
+        info.height, info.width = mm.shape
+        fx, fy, cx, cy = intrinsics.fx / s, intrinsics.fy / s, intrinsics.cx / s, intrinsics.cy / s
+        info.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
+        info.p = [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0]
+        info.distortion_model = "plumb_bob"
+        info.d = [0.0] * 5                     # aligned depth follows the colour stream's pinhole model
+        self.depth_info_pub.publish(info)
+        self.depth_pub.publish(img)
+
     def publish_annotated(self, cv2, color, evidence, stamp, detect_ms):
         image = color.copy()
         for d in evidence.detections:
@@ -262,7 +293,13 @@ class PersonNode(Node):
             self.image_pub.publish(msg)
 
     def close(self):
+        """Stop the camera thread and wait for it, so the camera is closed inside its with-block.
+        A daemon thread still inside the camera library when Python exits aborts the process
+        (std::terminate, core dump)."""
         self.stop.set()
+        thread = getattr(self, "thread", None)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=7.0)
 
 
 def main(args=None):

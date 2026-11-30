@@ -52,6 +52,23 @@ person_node:
     publish_image: true
     image_rate_hz: 2.0
     jpeg_quality: 70
+    publish_depth: true             # depth for thermal_node (/marco/person/depth), only while it subscribes
+    depth_stride: 2                 # 320x240, 150 kB per frame
+
+thermal_node:                       # launch with thermal:=true; distances from person_node's depth
+  ros__parameters:
+    run_when: sensing               # like person_node: publish only while the robot senses
+    max_rate_hz: 5.0
+    conf: 0.35                      # thermal YOLO confidence (distance_compare's default)
+    smooth: true                    # BoxSmoother: steadier boxes, a person needs 2 frames to appear
+    fps: 25.0                       # OAK Thermal frame rate
+    calibration_path: ""            # empty = thermal_fusion/calibration/thermal_to_color.yaml
+    frame_id: camera_color_optical_frame   # people are in the colour camera's frame
+    max_range_m: 5.0
+    depth_max_age_s: 0.5            # older depth is not used (person_node sends it at max_rate_hz)
+    publish_image: true
+    image_rate_hz: 2.0
+    jpeg_quality: 70
 
 search_manager:
   ros__parameters:

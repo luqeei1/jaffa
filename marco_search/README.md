@@ -173,6 +173,37 @@ On a laptop, three runs each ended in `FOUND`. With the child behind the robot a
 two cycles. With the child 6.9 m away at (6.3, 2.8), it took two explore steps along the bearing,
 then the camera saw the child, two approach legs followed, and the child was found 1.0 m away.
 
+## Thermal camera (thermal_node)
+
+`thermal:=true` starts `thermal_node`, the OAK Thermal person detector. The thermal YOLO
+(Luxonis `thermal-person-detection`) runs on the camera itself. The thermal camera has no depth, so
+each thermal box takes its distance from the RealSense: `person_node` publishes its depth (aligned
+to colour, 320x240 in mm) on `/marco/person/depth` while `thermal_node` subscribes, and
+`thermal_node` projects it into the thermal image through the calibration in
+`thermal_fusion/calibration/thermal_to_color.yaml`. This is the same method as
+`thermal_fusion/distance_compare.py` (`marco_search/thermal_core.py`):
+
+1. Every thermal pixel gets the colour-frame Z of the nearest surface it sees.
+2. A box's distance is the 30th percentile over the central 50 % x 60 % of the box (the nearest
+   surface when a far person and the wall behind are both in it).
+3. The ray from the thermal lens through the box centre is followed to that Z.
+
+People come out on `/marco/thermal/detections` as the same `PersonDetections` message as the
+camera's, **in the colour camera's optical frame**, with the RGB-D covariance model and
+`source: "thermal"`. With no recent depth (person_node not running, or depth older than
+`depth_max_age_s`), a person is a `BEARING` (direction only). The thermal `bbox` is in raw thermal
+pixels. `/marco/thermal/image/compressed` shows the thermal image with boxes and distances.
+
+```bash
+ros2 launch marco_search search_demo.launch.py thermal:=true      # needs camera:=true (the default)
+```
+
+`thermal_node` runs on the rgbd venv's Python like `person_node` (it needs `depthai` and
+`depthai-nodes`). The OAK Thermal is a network camera on the USB Ethernet adapter, at link-local
+169.254.1.222. Like `person_node`, it only publishes while the robot senses
+(`run_when:=sensing`). **The belief map does not use these detections yet:** `belief_node` only
+reads `/marco/person/detections`.
+
 ## Topics
 
 | Topic | Type | From | Meaning |
@@ -194,6 +225,9 @@ then the camera saw the child, two approach legs followed, and the child was fou
 | `/marco/belief/reset` | Empty | anyone | uniform belief |
 | `/marco/person/detections` | marco_search_msgs/PersonDetections | person_node | people in one frame, in the camera optical frame |
 | `/marco/person/image/compressed` | CompressedImage | person_node | annotated frame |
+| `/marco/person/depth` (+ `/camera_info`) | Image 16UC1 (mm), CameraInfo | person_node | depth aligned to colour, downsampled; only while subscribed (thermal_node) |
+| `/marco/thermal/detections` | marco_search_msgs/PersonDetections | thermal_node | thermal people with RealSense distances, in the colour optical frame |
+| `/marco/thermal/image/compressed` | CompressedImage | thermal_node | thermal image with boxes and distances |
 
 TF needed: `map → odom → base_link` (SLAM), `base_link → mic_array_link` (marco_audio launch),
 and `base_link → camera_link → camera_color_optical_frame` (this launch).
@@ -210,8 +244,10 @@ to need changing:
 | `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
 | `planner.standoff_m` | 1.0 | How close Marco drives to the believed position |
-| `person_node.imgsz` / `device` | 640 / cpu | YOLO speed on the Jetson (480, or `"0"` for the GPU) |
-| `person_node.tensorrt` / `half` | false / false | TensorRT FP16 engine on the GPU, about 2x faster (launch `yolo_trt:=true`; `run_demo.sh` sets it) |
+| `person_node.imgsz` / `device` | 640 / `"0"` | YOLO speed (`cpu` without a GPU) |
+| `person_node.tensorrt` / `half` | true / true | TensorRT FP16 engine on the GPU, about 2x faster; falls back to PyTorch (launch `yolo_trt:=false` to turn it off) |
+| `thermal_node.conf` | 0.35 | Thermal YOLO confidence (lower keeps far / partly hidden people) |
+| `thermal_node.depth_max_age_s` | 0.5 | How old the RealSense depth may be for a thermal distance |
 | `belief_node.miss_p_detect` | 0.5 | How strongly "nobody seen" counts |
 | `belief_node.accept_unclassified` | false | Launch argument `any_sound:=true` |
 
@@ -221,14 +257,17 @@ to need changing:
 cd $REPO/marco_search && python3 -m pytest -q test
 ```
 
-These 23 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
-mixtures, the camera-miss evidence, all planner modes, free-space goal fixing and the state
-machine's timing, failure handling, found and e-stop. They need no ROS nodes.
+These 42 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
+mixtures, the camera-miss evidence, all planner modes, free-space goal fixing, the state
+machine's timing, failure handling, found and e-stop, and the thermal distances from RealSense
+depth (thermal_core, with the real calibration). They need no ROS nodes.
 
 ## Not done yet
 
-- **Thermal is not in the loop.** Sid's `fuse_position_observations` (RGB-D and thermal gating) is
-  ready, but no ROS node publishes thermal detections yet.
+- **Thermal is not in the belief map yet.** `thermal_node` publishes thermal people with RealSense
+  distances, but `belief_node` does not subscribe to `/marco/thermal/detections`. Sid's
+  `fuse_position_observations` (RGB-D and thermal gating) is ready for it: both topics are in the
+  colour optical frame, so a thermal person can be paired with a camera person directly.
 - **"Nobody seen" ignores walls.** The camera-miss evidence does not ray-trace, so a child hidden
   behind furniture is only made less likely, never ruled out.
 - **Mount offsets and timings are untested on the robot.** The Polo bearing's TF timing, the

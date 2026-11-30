@@ -13,6 +13,10 @@ VENDOR = [
                        "../sensor_fusion/pose_replay.py"]),
     ("rgbd/core", sorted(glob("../rgbd/core/*.py"))),
     ("rgbd/sources", sorted(glob("../rgbd/sources/*.py"))),
+    # thermal_node: the OAK Thermal pipeline and the thermal_fusion calibration + depth projection
+    ("thermal", sorted(f for f in glob("../thermal/*.py") if "/test_" not in f)),
+    ("thermal_fusion", sorted(f for f in glob("../thermal_fusion/*.py") if "/test_" not in f)),
+    ("thermal_fusion/calibration", sorted(glob("../thermal_fusion/calibration/*.yaml"))),
 ]
 
 setup(
@@ -39,6 +43,7 @@ setup(
             "person_node = marco_search.person_node:main",
             "search_manager = marco_search.search_manager:main",
             "sim_world = marco_search.sim_world:main",
+            "thermal_node = marco_search.thermal_node:main",
         ],
     },
 )
