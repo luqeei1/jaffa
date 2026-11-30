@@ -1,0 +1,17 @@
+lidar (mounted upwards and above the wheel base and forward not to the right or left (wrt the p3at wheel base)):
+    forward (wrt the p3at direction) = +23cm
+    from ground (bottom of wheels of p3at) = +73cm
+    centered on the left/right axis
+
+camera (moounted diagonally to the right of the lidar):
+    from ground = +73cm
+    forward = 26.5cm
+    right (if looking forward on the p3at) = 10cm (measured to the middle of the intel d415 stereo camera - eseentially meausred to the depth sensor I believe)
+    
+
+microphone_array:
+    height from ground = +73cm
+    backard (wrt the p3at diraction) = -23cm
+    centered on the left/right axis
+ 
+ I believe jetson and output speaker mounting doesnt matter
