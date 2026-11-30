@@ -99,11 +99,18 @@ One-time setup on the Jetson (JetPack 6 ships TensorRT 10.3 in NVIDIA's apt repo
 
 ```bash
 sudo apt install python3-libnvinfer             # TensorRT runtime + ONNX parser + Python bindings
+# TensorRT always loads libnvdla_compiler.so, which apt does not pull in; match the installed L4T version
+sudo apt install nvidia-l4t-dla-compiler=$(dpkg-query -W -f='${Version}' nvidia-l4t-core)
+sudo ldconfig                                    # the package does not refresh the library cache itself
 # the venv has no system site-packages: link the bindings into it
 SP=.venv/lib/python3.10/site-packages
 ln -s /usr/lib/python3.10/dist-packages/tensorrt* $SP/
 pip install "onnx>=1.12,<2"                     # only needed to build engines
 ```
+
+On the Orin (8 GB, 30 fps D435i), yolo26n at 640: PyTorch FP32 45 ms, PyTorch FP16 43 ms, TensorRT FP16 22 ms
+per `detect()` including pre/post-processing; the same people are found, with boxes within a few pixels. Building
+the engine took 9 minutes.
 
 ## Viewer controls
 
