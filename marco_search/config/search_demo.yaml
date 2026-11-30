@@ -41,12 +41,14 @@ person_node:
     model_path: ""                  # empty = rgbd/scripts/yolo26n.pt, ~/marco_ws/models/yolo26n.pt, ...
     conf: 0.3
     imgsz: 640                      # 480 or 320 is faster on the Jetson CPU
-    device: cpu                     # "0" for the Jetson GPU if torch has CUDA
-    tensorrt: false                 # true (with device "0") = TensorRT engine, ~2x faster; built on first use
-    half: false                     # FP16 on the GPU (with tensorrt: the FP16 engine)
+    device: "0"                     # "0" = Jetson GPU (rgbd/.venv has CUDA torch); cpu = no GPU
+    tensorrt: true                  # TensorRT engine (with device "0"), ~2x faster; built on first use.
+                                    # Falls back to PyTorch if TensorRT cannot load.
+    half: true                      # FP16 on the GPU (with tensorrt: the FP16 engine)
     width: 640
     height: 480
-    fps: 30
+    fps: 15                         # camera stream; YOLO runs at most max_rate_hz (5) anyway. 30 = twice
+                                    # the USB/decode work on the CPU for frames that are thrown away
     publish_image: true
     image_rate_hz: 2.0
     jpeg_quality: 70

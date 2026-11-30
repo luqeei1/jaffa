@@ -215,15 +215,23 @@ class PersonNode(Node):
 
         def make(tensorrt):
             what = "TensorRT" if tensorrt else "PyTorch"
-            self.get_logger().info(f"Loading YOLO {self.model_path} ({what}, imgsz {self.imgsz}, "
+            path = self.model_path
+            if not tensorrt and str(path).endswith(".engine"):
+                path = find_model("")      # an .engine always runs as TensorRT: PyTorch needs .pt weights
+            self.get_logger().info(f"Loading YOLO {path} ({what}, imgsz {self.imgsz}, "
                                    f"device {self.device}{', FP16' if self.half and self.device != 'cpu' else ''})")
-            return PersonDetector(DetectorConfig(model_path=self.model_path, conf=self.conf, imgsz=self.imgsz,
+            return PersonDetector(DetectorConfig(model_path=path, conf=self.conf, imgsz=self.imgsz,
                                                  device=self.device, half=self.half, tensorrt=tensorrt))
 
         detector = None
         if self.tensorrt:
             try:
-                detector = make(True)
+                trt = make(True)
+                # Ultralytics only loads an .engine on the first inference, so an existing engine that
+                # TensorRT cannot run (libraries missing, engine from another TensorRT version) would
+                # only fail later, in warmup, outside this fallback: run that first inference here.
+                trt.warmup(self.height, self.width)
+                detector = trt
             except Exception as e:
                 self.get_logger().error(f"TensorRT failed ({e!r}): using PyTorch instead (about 2x slower)")
                 self.tensorrt = False          # do not try again on a camera reconnect
