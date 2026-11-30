@@ -56,6 +56,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime
 
 import cv2
@@ -397,7 +398,7 @@ def row_text(tag, row):
             f"size {_fmt(zs)} ({diff_s}){note}")
 
 
-def draw(temp_c, color, frame, gt, logging_rows, dt_ms, quarter_turns_cw=0):
+def draw(temp_c, color, frame, gt, logging_rows, dt_ms, quarter_turns_cw=0, speed=""):
     """quarter_turns_cw: the thermal panel is shown turned upright (camera mounted rotated);
     boxes are in the raw image and turned with it."""
     lo, hi = np.nanpercentile(temp_c, [2, 98])
@@ -436,13 +437,17 @@ def draw(temp_c, color, frame, gt, logging_rows, dt_ms, quarter_turns_cw=0):
     col = cv2.resize(col, (int(col.shape[1] * th.shape[0] / col.shape[0]), th.shape[0]))
     view = np.hstack([th, col])
     _text(view, "thermal: green = thermal YOLO, magenta = RGB YOLO projected", (8, 18))
-    panel = np.zeros((22 * (len(lines) + 2) + 8, view.shape[1], 3), np.uint8)
+    top = 2 if speed else 1                      # header lines above the per-person lines
+    panel = np.zeros((22 * (len(lines) + top + 1) + 8, view.shape[1], 3), np.uint8)
     head = (f"ground truth {gt:.2f} m [ ]  c clear" if gt is not None else "ground truth: - ([ ] to set)") + \
            f"   |   {'LOGGING ' + str(logging_rows) + ' rows' if logging_rows is not None else 'log off (l)'}" + \
            f"   |   thermal-RGB dt {dt_ms:.0f} ms   |   s screenshot  q quit"
     cv2.putText(panel, head, (8, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
+    if speed:
+        cv2.putText(panel, speed, (8, 42), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1, cv2.LINE_AA)
     for i, line in enumerate(lines):
-        cv2.putText(panel, line, (8, 44 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(panel, line, (8, 22 * top + 22 + 22 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1,
+                    cv2.LINE_AA)
     return np.vstack([view, panel])
 
 
@@ -512,6 +517,46 @@ def _load_hd_realsense():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.RealSenseSource
+
+
+class Rate:
+    """Events per second and mean duration over the last `window_s` seconds. A window, not a smoothed
+    interval: the thermal results arrive in bursts (several per drain), which would read as 1000 FPS."""
+
+    def __init__(self, window_s=2.0):
+        self.window_s = window_s
+        self.times = deque()          # event times (tick)
+        self.durations = deque()      # (time, ms) (add_ms)
+
+    def _trim(self, q, now, key=lambda e: e):
+        while q and now - key(q[0]) > self.window_s:
+            q.popleft()
+
+    def tick(self, now):
+        self.times.append(now)
+        self._trim(self.times, now)
+
+    def add_ms(self, ms, now):
+        self.durations.append((now, ms))
+        self._trim(self.durations, now, key=lambda e: e[0])
+
+    def hz(self, now):
+        self._trim(self.times, now)
+        if len(self.times) < 2:
+            return None
+        return (len(self.times) - 1) / max(self.times[-1] - self.times[0], 1e-6)
+
+    def ms(self):
+        return sum(ms for _, ms in self.durations) / len(self.durations) if self.durations else None
+
+
+def speed_text(loop, thermal, rgb_yolo, backend, now):
+    """'FPS 14.8 | thermal YOLO 25.0 FPS | RGB YOLO 22 ms (TensorRT)', over the last 2 s; '-' until known."""
+    def hz(rate):
+        value = rate.hz(now)
+        return "-" if value is None else f"{value:.1f}"
+    ms = "-" if rgb_yolo.ms() is None else f"{rgb_yolo.ms():.0f}"
+    return f"FPS {hz(loop)}   |   thermal YOLO {hz(thermal)} FPS   |   RGB YOLO {ms} ms ({backend})"
 
 
 class LatestRGBD(threading.Thread):
@@ -634,6 +679,8 @@ def main():
         rgb_frame = None
         frame_no = 0
         thermal_no = 0
+        loop_rate, thermal_rate, rgb_yolo = Rate(), Rate(), Rate()
+        last_print = time.perf_counter()
         try:
             while dpipe.isRunning():
                 if reader.error is not None:
@@ -650,6 +697,7 @@ def main():
                                         min_confidence=conf)
                     thermal_dets = smoother.update(raw, temp_c) if smoother else raw
                     t_th = time.perf_counter()
+                    thermal_rate.tick(t_th)
                     thermal_no += 1
                 got = reader.take()
                 if got is not None:
@@ -663,6 +711,13 @@ def main():
                 (color, depth_m, stamp_ms, fn), t_rgb = rgb_frame
                 dt_ms = abs(t_rgb - t_th) * 1000
                 evidence = pipeline.process(color, depth_m, rgbd.intrinsics, stamp_ms, fn)
+                now = time.perf_counter()
+                loop_rate.tick(now)
+                rgb_yolo.add_ms(pipeline.last_detect_ms, now)
+                speed = speed_text(loop_rate, thermal_rate, rgb_yolo, pipeline.detector.backend, now)
+                if not args.headless and now - last_print >= 5.0:   # also in the terminal (e.g. --stream)
+                    print(speed)
+                    last_print = now
                 frame = analyse_frame(thermal_dets, depth_m, rgbd.intrinsics, evidence, cal, args.height)
                 frame_no += 1
                 if log_writer is not None and not log_paused:
@@ -672,14 +727,14 @@ def main():
                     log_file.flush()          # rows survive a crash / closed window
                 if args.headless:
                     print(f"frame {frame_no}: RGB YOLO {len(evidence.detections)}, thermal YOLO {len(thermal_dets)}, "
-                          f"dt {dt_ms:.0f} ms")
+                          f"dt {dt_ms:.0f} ms   |   {speed}")
                     for k, row in enumerate(frame["rows"]):
                         print("   " + row_text(f"P{k + 1}", row))
                     if frame_no >= args.headless:
                         break
                     continue
                 view = draw(temp_c, color, frame, gt, n_logged if log_writer and not log_paused else None, dt_ms,
-                            turns)
+                            turns, speed)
                 if server is not None:
                     server.publish(view)
                     continue
