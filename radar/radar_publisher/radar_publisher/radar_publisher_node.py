@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """
-radar_publisher - the C4002 mmWave radar as a ROS 2 node.
+radar_publisher - the HLK-LD2450 mmWave radar as a ROS 2 node (presence only).
 
 What it does
-    Reads the C4002 sensor over serial (or makes up dummy data) and publishes, at a fixed rate:
-        radar/target_distance_m   std_msgs/Float32   distance to the target in metres
-        radar/target_energy       std_msgs/Float32   strength of the target's return
+    Reads the LD2450 over serial (or makes up dummy data) and publishes, for each of the
+    sensor's three target slots:
+        radar/target<N>/x_pos_m   std_msgs/Float32   x position in metres (sideways, + = right)
+        radar/target<N>/y_pos_m   std_msgs/Float32   y position in metres (straight out from sensor)
+    where N is 1, 2 or 3.
+
+Behaviour when targets come and go
+    - Only slots with a target are published. Empty slots stay silent.
+    - When a target leaves, its x and y topics publish NaN once, then stop.
+    - Slot numbers are the sensor's own slot order, not a persistent identity.
 
 Run it (after "colcon build" and "source install/setup.bash")
     ros2 launch radar_publisher radar_publisher.launch.py
@@ -14,89 +21,210 @@ Run it (after "colcon build" and "source install/setup.bash")
 
 Parameters
     use_dummy        true = no sensor, publish a made-up signal (default false)
-    port             serial port of the sensor (default /dev/ttyTHS1)
-    baudrate         serial speed (default 115200)
-    publish_rate_hz  how often to read and publish (default 10.0)
-    target_source    presence (default) or motion: which of the sensor's targets to publish
+    port             serial port of the sensor (default /dev/ttyUSB0, FTDI cable)
+    baudrate         serial speed (default 256000, 8N1)
+    publish_rate_hz  how often to publish the newest reading (default 10.0)
+    stale_timeout_s  stop publishing if no frame has arrived for this long (default 1.0)
 """
 import math
+import threading
 import time
 
 import rclpy
+import serial
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import Float32
 
+HEADER = bytes([0xAA, 0xFF, 0x03, 0x00])
+TRAILER = bytes([0x55, 0xCC])
+FRAME_LEN = 30
+N_SLOTS = 3
+
+
+# ---------------------------------------------------------------- framing and decoding
+
+def split_frames(buf):
+    """Pull complete frames out of buf. Returns (frames, leftover bytes, junk count, bad count)."""
+    frames, junk, bad = [], 0, 0
+    while True:
+        i = buf.find(HEADER)
+        if i < 0:
+            keep = len(HEADER) - 1  # a header might be split across reads
+            junk += max(0, len(buf) - keep)
+            return frames, buf[-keep:], junk, bad
+        junk += i
+        buf = buf[i:]
+        if len(buf) < FRAME_LEN:
+            return frames, buf, junk, bad
+        if buf[FRAME_LEN - 2:FRAME_LEN] != TRAILER:
+            bad += 1
+            junk += 1
+            buf = buf[1:]
+            continue
+        frames.append(bytes(buf[:FRAME_LEN]))
+        buf = buf[FRAME_LEN:]
+
+
+def sign_mag(raw):
+    """Bit 15 set = positive, clear = negative, low 15 bits = magnitude."""
+    mag = raw & 0x7FFF
+    return mag if raw & 0x8000 else -mag
+
+
+def decode(frame):
+    """Return a list of N_SLOTS dicts with 'active', 'x_m' and 'y_m'. Speed is ignored."""
+    slots = []
+    for k in range(N_SLOTS):
+        o = 4 + 8 * k
+        xr = frame[o] | frame[o + 1] << 8
+        yr = frame[o + 2] | frame[o + 3] << 8
+        slots.append({
+            'active': bool((xr & 0x7FFF) or (yr & 0x7FFF)),
+            'x_m': sign_mag(xr) / 1000.0,
+            'y_m': sign_mag(yr) / 1000.0,
+        })
+    return slots
+
+
+# ---------------------------------------------------------------- sensor reader
+
+class LD2450Reader(threading.Thread):
+    """Reads frames in the background and keeps only the newest one."""
+
+    def __init__(self, port, baudrate):
+        super().__init__(daemon=True)
+        self.ser = serial.Serial(port, baudrate, timeout=0.1)
+        self.lock = threading.Lock()
+        self.latest = None  # (monotonic time, list of slot dicts)
+        self.stop_event = threading.Event()
+        self.error = None
+
+    def run(self):
+        buf = bytearray()
+        try:
+            self.ser.reset_input_buffer()
+            while not self.stop_event.is_set():
+                chunk = self.ser.read(256)
+                if not chunk:
+                    continue
+                buf += chunk
+                frames, buf, _, _ = split_frames(buf)
+                for f in frames:
+                    with self.lock:
+                        self.latest = (time.monotonic(), decode(f))
+        except serial.SerialException as e:  # e.g. USB cable unplugged
+            self.error = str(e)
+        finally:
+            self.ser.close()
+
+    def newest(self):
+        with self.lock:
+            return self.latest
+
+    def stop(self):
+        self.stop_event.set()
+        self.join(timeout=1.0)
+
+
+# ---------------------------------------------------------------- dummy data
+
+_NO_TARGET = {'active': False, 'x_m': 0.0, 'y_m': 0.0}
+
+
+def _target(x, y):
+    return {'active': True, 'x_m': x, 'y_m': y}
+
+
+def dummy_slots(t):
+    """Made-up presence over a 30 s loop: slot 1 is present and swaying, slot 2 joins for 10 s."""
+    phase = t % 30.0
+    slots = [dict(_NO_TARGET) for _ in range(N_SLOTS)]
+    if phase < 25.0:
+        slots[0] = _target(0.4 * math.sin(t / 4.0), 2.0 + 0.5 * math.cos(t / 3.0))
+    if 10.0 <= phase < 20.0:
+        slots[1] = _target(-1.2, 3.5)
+    return slots
+
+
+# ---------------------------------------------------------------- node
 
 class RadarPublisher(Node):
 
     def __init__(self):
         super().__init__('radar_publisher')
         self.declare_parameter('use_dummy', False)
-        self.declare_parameter('port', '/dev/ttyTHS1')
-        self.declare_parameter('baudrate', 115200)
+        self.declare_parameter('port', '/dev/ttyUSB0')
+        self.declare_parameter('baudrate', 256000)
         self.declare_parameter('publish_rate_hz', 10.0)
-        self.declare_parameter('target_source', 'presence')  # 'presence' or 'motion'
+        self.declare_parameter('stale_timeout_s', 1.0)
 
         self.use_dummy = self.get_parameter('use_dummy').value
         port = self.get_parameter('port').value
         baudrate = self.get_parameter('baudrate').value
         rate = self.get_parameter('publish_rate_hz').value
-        self.source = self.get_parameter('target_source').value
-        if self.source not in ('presence', 'motion'):
-            raise ValueError("target_source must be 'presence' or 'motion'")
+        self.stale_timeout = self.get_parameter('stale_timeout_s').value
 
-        self.sensor = None
-        if not self.use_dummy:
-            # Imported lazily so dummy mode works without the library/hardware
-            from c4002 import C4002Sensor
-            self.sensor = C4002Sensor(port=port, baudrate=baudrate)
-            self.sensor.connect()
-            self.get_logger().info(f'C4002 connected on {port} @ {baudrate} ({self.source})')
-        else:
-            self.get_logger().info(f'Running with DUMMY data (no sensor, {self.source})')
-
+        self.reader = None
         self._t0 = time.monotonic()
-        self.distance_pub = self.create_publisher(Float32, 'radar/target_distance_m', 10)
-        self.energy_pub = self.create_publisher(Float32, 'radar/target_energy', 10)
+        self._error_logged = False
+        if not self.use_dummy:
+            try:
+                self.reader = LD2450Reader(port, baudrate)
+            except serial.SerialException as e:
+                raise RuntimeError(f"can't open {port}: {e}. Is the FTDI cable plugged in, "
+                                   f"and are you in the 'dialout' group?") from e
+            self.reader.start()
+            self.get_logger().info(f'LD2450 opened on {port} @ {baudrate}')
+        else:
+            self.get_logger().info('Running with DUMMY data (no sensor)')
+
+        self.x_pubs, self.y_pubs = [], []
+        for n in range(1, N_SLOTS + 1):
+            self.x_pubs.append(self.create_publisher(Float32, f'radar/target{n}/x_pos_m', 10))
+            self.y_pubs.append(self.create_publisher(Float32, f'radar/target{n}/y_pos_m', 10))
+        self._was_active = [False] * N_SLOTS
 
         self.timer = self.create_timer(1.0 / rate, self.on_timer)
 
-    def _read_sample(self):
-        data = self.sensor.read_packet()
-        if not data or getattr(data, 'is_calibrating', False):
-            return None  # don't publish fake zeros when there's no valid frame
-        return (
-            getattr(data, f'{self.source}_distance_m'),
-            getattr(data, f'{self.source}_energy'),
-        )
-
-    def _dummy_sample(self):
-        t = time.monotonic() - self._t0
-        present = (t % 20.0) < 14.0  # present 14 s, absent 6 s
-        if not present:
-            return 0.0, 0.0
-        return 1.5 + 0.5 * math.sin(t / 3.0), 60.0 + 20.0 * math.sin(t / 5.0)
+    def _current_slots(self):
+        """Newest slot data, or None if there is nothing fresh to publish."""
+        if self.use_dummy:
+            return dummy_slots(time.monotonic() - self._t0)
+        if self.reader.error:
+            if not self._error_logged:
+                self.get_logger().error(f'Serial error: {self.reader.error}')
+                self._error_logged = True
+            return None
+        snap = self.reader.newest()
+        if snap is None or time.monotonic() - snap[0] > self.stale_timeout:
+            return None  # don't publish stale or invented values
+        return snap[1]
 
     def on_timer(self):
-        sample = self._dummy_sample() if self.use_dummy else self._read_sample()
-        if sample is None:
+        slots = self._current_slots()
+        if slots is None:
             return
-        distance, energy = sample
+        for i, s in enumerate(slots):
+            if s['active']:
+                self._publish(i, s['x_m'], s['y_m'])
+            elif self._was_active[i]:
+                self._publish(i, math.nan, math.nan)  # target has left: say so once
+            self._was_active[i] = s['active']
 
-        d = Float32()
-        d.data = float(distance)
-        self.distance_pub.publish(d)
-
-        e = Float32()
-        e.data = float(energy)
-        self.energy_pub.publish(e)
+    def _publish(self, i, x, y):
+        mx = Float32()
+        mx.data = float(x)
+        self.x_pubs[i].publish(mx)
+        my = Float32()
+        my.data = float(y)
+        self.y_pubs[i].publish(my)
 
     def close(self):
         """Cleanly close hardware resources before destroying the node."""
-        if self.sensor is not None:
-            self.get_logger().info('Closing C4002 sensor connection...')
-            self.sensor.close()
+        if self.reader is not None:
+            self.get_logger().info('Closing LD2450 serial port...')
+            self.reader.stop()
 
 
 def main(args=None):
