@@ -13,7 +13,11 @@
     deskew: false
     voxel_size: 0.3        # default 1.0 is for outdoor; rooms here are < 30 m
     max_range: 30.0        # L2 spec range
-    min_range: 0.4         # drop returns from the robot's own body
+    # drop returns from the robot's own body, mast and sensors. RKO-LIO measures this from base_link (it
+    # moves the scan into base_link first), not from the lidar: the body and the mast below the dome-down
+    # L2 (3 Dec) are within ~0.75 m of it, the camera/mic above that are < 0.3 m from the lidar, which the
+    # driver drops (was 0.4 with the lidar on top of the robot).
+    min_range: 1.0
     initialization_phase: true  # estimate IMU bias from the first frames: start at rest
     reset_on_registration_error: true  # failed scan match: reset odometry instead of crashing (2026-11-04)
     lidar_timestamps:

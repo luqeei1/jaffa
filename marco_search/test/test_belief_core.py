@@ -52,6 +52,14 @@ def test_two_people_are_alternatives_not_both_required():
     assert likelihood[i(2, 2)] > 100 * likelihood[i(0, 0)]
 
 
+def test_camera_floor_limits_how_much_one_sighting_counts():
+    a = SimpleNamespace(type="POSITION", confidence=0.9, position=np.array([2.0, 2.0, 0.0]), covariance=np.eye(3) * 0.04)
+    likelihood = core.camera_likelihood(core.detections_to_map([a], np.eye(4)), floor=0.05)
+    i = lambda x, y: (int(round((y - sf.ys[0]) / 0.1)), int(round((x - sf.xs[0]) / 0.1)))   # noqa: E731
+    assert likelihood[i(-2, -2)] == pytest.approx(0.05)
+    assert likelihood[i(2, 2)] == pytest.approx(1.0, rel=0.05)
+
+
 def test_low_confidence_and_bearing_only_detections_are_dropped():
     weak = SimpleNamespace(type="POSITION", confidence=0.2, position=np.zeros(3), covariance=np.eye(3))
     bearing = SimpleNamespace(type="BEARING", confidence=0.9, position=np.zeros(3), covariance=np.eye(3))

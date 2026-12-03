@@ -68,11 +68,15 @@ def detections_to_map(detections, camera_to_map, min_confidence=0.4):
     return out
 
 
-def camera_likelihood(map_detections):
+def camera_likelihood(map_detections, floor=1e-6):
     """Confidence-weighted mixture of Sid's visual_likelihood, one Gaussian per person.
 
     Several people are alternatives (any of them may be the child), not evidence that must all
     agree. Returns None if there is nothing to apply.
+
+    floor: the likelihood everywhere away from the people, relative to 1 at a person. The person may
+    be a bystander, and the child may move: with 1e-6 one sighting outweighed ~10^4 Polos and the
+    belief never left that spot again (3 Dec). belief_node passes camera_floor.
     """
     if not map_detections:
         return None
@@ -83,7 +87,7 @@ def camera_likelihood(map_detections):
         covariance = np.eye(3)
         covariance[:2, :2] = cov_xy
         mixture += weight * sf.visual_likelihood(np.array([xy[0], xy[1], 0.0]), covariance)
-    return np.maximum(mixture, 1e-6)
+    return np.maximum(mixture, floor)
 
 
 def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_range=0.5, max_range=3.5):

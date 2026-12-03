@@ -4,7 +4,7 @@ kiss_icp_node:
     data:
       deskew: True      # uses the L2's per-point `time` field
       max_range: 30.0   # -> voxel_size 0.3 m (max_range / 100)
-      min_range: 0.4    # drop returns from the robot's own body
+      min_range: 1.2    # drop returns from the robot's own body (lidar 1.1 m up, dome-down: rko_lio_l2.yaml)
     mapping:
       max_points_per_voxel: 20
     adaptive_threshold:

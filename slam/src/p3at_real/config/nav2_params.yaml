@@ -291,17 +291,26 @@ collision_monitor:
     cmd_vel_out_topic: "cmd_vel_nav_safe"
     transform_tolerance: 0.3
     source_timeout: 1.0               # header-stamp age; /scan is ~3 Hz and 0.3-0.5 s old on arrival (cloud_scan_num 54)
-    base_shift_correction: True
+    # False (3 Dec): with True it looks up odom -> base_link at each scan's stamp, which RKO-LIO had not
+    # published yet ("extrapolation into the future", 188 errors in one run) and that scan was dropped.
+    # False uses the latest pose: /scan is <= 0.5 s old, <= 15 cm at our 0.3 m/s.
+    base_shift_correction: False
     stop_pub_timeout: 2.0
-    polygons: ["PolygonStop", "PolygonSlow"]
-    # Stop: something within ~0.3 m of the front bumper (body front at x = 0.24, half-width 0.225)
-    PolygonStop:
+    polygons: ["FootprintApproach", "PolygonSlow"]
+    # Approach, not a fixed stop box (3 Dec): it simulates the footprint (+3 cm) along the command for
+    # time_before_collision s and only slows/stops a command that would actually hit something.
+    # The old PolygonStop (x 0-0.55, |y| <= 0.32) stopped EVERY command, turning and reversing too,
+    # while 3 points sat in it: run 20261203_154857, something ~25 cm off the front-left corner
+    # (x 0.5, y 0.26) kept it full for the whole run, Nav2 drove, the wheels never turned.
+    FootprintApproach:
       type: "polygon"
-      points: [0.55, 0.32, 0.55, -0.32, 0.0, -0.32, 0.0, 0.32]
-      action_type: "stop"
+      action_type: "approach"
+      points: [0.27, 0.255, 0.27, -0.255, -0.27, -0.255, -0.27, 0.255]
+      time_before_collision: 1.0
+      simulation_time_step: 0.1
       max_points: 3
       visualize: True
-      polygon_pub_topic: "polygon_stop"
+      polygon_pub_topic: "polygon_approach"
       enabled: True
     # Slow to 40 %: something within ~0.75 m ahead or close beside the front half
     PolygonSlow:

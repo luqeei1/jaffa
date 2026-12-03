@@ -235,8 +235,43 @@ def speak_around_target(node, tick):
 
 node = make(source="replay", replay_path=str(RUN))
 run_replay(node, speak_around_target)
-check("a sound that starts while Marco speaks is dropped before the spotter sees it",
-      len(node.pubs[0].sent) == len(REF) - 1 and len(PretendSpotter.CALLS) == len(REF) - 1)
+check("a sound that starts while Marco speaks is not sent (the spotter hears it, finds no word)",
+      len(node.pubs[0].sent) == len(REF) - 1 and len(PretendSpotter.CALLS) == len(REF)
+      and "ignored: Marco was speaking" in log_text(node))
+
+# 4b. ...but a "Polo" in that same sound that starts after Marco stopped is kept (3 Dec: Marco's
+# tail and a quick answer were one sound, and the answer was lost). Marco stops at target + 0.3,
+# muting ends 0.3 s later: a word 0.62 s into the sound is after it, one at its start is not.
+def polo_at(offset):
+    return dict(keyword="polo", conf=0.9, offset=offset, heard="",
+                found=[dict(word="polo", conf=0.9, start=0.3 + offset, end=0.7 + offset)])
+
+
+node = make(plan={5: polo_at(0.0)}, source="replay", replay_path=str(RUN))
+run_replay(node, speak_around_target)
+check("a 'polo' said over Marco is still dropped",
+      len(node.pubs[0].sent) == len(REF) - 1 and not any(m.keyword for m in node.pubs[0].sent))
+
+node = make(plan={5: polo_at(0.62)}, source="replay", replay_path=str(RUN))
+run_replay(node, speak_around_target)
+words = [m for m in node.pubs[0].sent if m.keyword]
+stamp = (words[0].header.stamp.sec * 10**9 + words[0].header.stamp.nanosec) if words else 0
+others = [m for m in node.pubs[0].sent if not m.keyword]
+check("a 'polo' that starts after Marco stopped, inside a sound that began while he spoke, is sent, "
+      "stamped at the word",
+      len(node.pubs[0].sent) == len(REF) and len(words) == 1
+      and "measured there" in log_text(node) and "ignored: Marco was speaking" not in log_text(node)
+      and all(abs(stamp - (o.header.stamp.sec * 10**9 + o.header.stamp.nanosec)) > 1e6 for o in others))
+
+# 4c. A late word in a sound that did not start over Marco: measured at the word, sent once
+node = make(plan={3: polo_at(0.5)}, source="replay", replay_path=str(RUN), replay_rate=20)
+run_replay(node)
+words = [m for m in node.pubs[0].sent if m.keyword]
+check("a 'polo' 0.5 s into a sound counts, and is measured at the word",
+      len(words) == 1 and len(node.pubs[0].sent) == len(REF) and "0.50 s after the sound started" in log_text(node))
+check("choose_keyword itself still keeps a word 0.5 s late out (spot() allows up to LATE_MAX_S)",
+      ks.choose_keyword([heard("polo", 1.0, 0.80)], 0.30) == ("", 0.0)
+      and ks.choose_keyword([heard("polo", 1.0, 0.80)], 0.30, late_s=ks.LATE_MAX_S, with_offset=True)[0] == "polo")
 
 # 5. A game word that was heard but not counted shows in the log -------------------------------
 unsure = dict(keyword="", conf=0.0, heard="", found=[dict(word="polo", conf=0.41, start=0.3, end=0.7)])

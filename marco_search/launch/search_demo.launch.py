@@ -66,8 +66,8 @@ ARGS = [
     ("mic_x", "0.0", "mic board position from base_link, metres forward (mounting.txt: centred)"),
     ("mic_y", "0.0", "metres left"),
     ("mic_z", "1.02", "metres up"),
-    ("mic_yaw_deg", "0.0", "direction the board's USB edge faces (0 = robot front, 90 = left). "
-     "Check it: clap 2 m in front of the robot, mic_yaw_deg = minus the reported azimuth"),
+    ("mic_yaw_deg", "180.0", "direction the board's USB edge faces (0 = robot front, 90 = left). "
+     "mounted turned 180 deg (3 Dec). Check it: clap 2 m in front of the robot, mic_yaw_deg = minus the reported azimuth"),
     ("cam_x", "0.075", "camera position from base_link, metres forward (mounting.txt: 7.5 cm)"),
     ("cam_y", "0.0", "metres left (mounting.txt: centred)"),
     ("cam_z", "0.94", "metres up"),

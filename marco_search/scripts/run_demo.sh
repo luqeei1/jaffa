@@ -25,13 +25,17 @@ MARCO_WS=${MARCO_WS:-$HOME/marco_demo_ws}
 RUNS=${SLAM_RUNS_DIR:-$REPO/slam/runs}
 RUN_NAME=${RUN_NAME:-demo}
 
-# Lidar: 20 cm forward, 6 cm right, 110 cm up (z 0.99 from base_link), upside
-# down (roll pi: front still facing the robot's front). It feeds SLAM and Nav2's obstacle band (6-46 cm
-# above the floor): p3at_real's default (0, 0, 0.30, level) would put every point in the wrong place.
-LIDAR_X=${LIDAR_X:-0.20} LIDAR_Y=${LIDAR_Y:--0.06} LIDAR_Z=${LIDAR_Z:-0.99} LIDAR_ROLL=${LIDAR_ROLL:-3.14159}
+# Lidar: 20 cm forward, 6 cm right (mounting.txt), dome-down (lidar_upside_down: see p3at_real
+# lidar.launch.py; the L2's IMU still reads upright). Height and tilt fitted to the floor in the 3 Dec
+# 14:38 run (67 scans, 2 cm residual): the optical centre is 1.26 m above the floor, not the 1.10 m
+# measured to the mount (z 1.142 from base_link), and the mount leans 1.7 deg roll / 2.0 deg pitch.
+# With z 0.99 and no tilt the floor came out at -0.27 m and 12 cm higher behind than in front, and
+# every object 16 cm too low. It feeds SLAM and Nav2's obstacle band (21-46 cm above the floor).
+LIDAR_X=${LIDAR_X:-0.20} LIDAR_Y=${LIDAR_Y:--0.06} LIDAR_Z=${LIDAR_Z:-1.142} LIDAR_UPSIDE_DOWN=${LIDAR_UPSIDE_DOWN:-true}
+LIDAR_ROLL=${LIDAR_ROLL:-0.0297} LIDAR_PITCH=${LIDAR_PITCH:--0.0353}   # radians
 CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
-MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-0}
+MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-180}   # mic board turned 180° (3 Dec)
 YOLO_DEVICE=${YOLO_DEVICE:-0}
 # YOLO as a TensorRT FP16 engine (Orin: 22 ms per frame vs 45 ms for PyTorch). The engine is built
 # below, before anything starts, if it is missing (about 9 minutes, once; rebuild after a JetPack
@@ -175,10 +179,15 @@ wait_for() {  # wait_for <timeout s> <label> <command...>: retry the command unt
     printf '\n'; ok "$label ($((SECONDS - t0)) s)"
 }
 
-slam_initialised() {   # the newest run folder (made after we started) says RKO-LIO is initialised
+slam_initialised() {   # the newest run folder (made after we started) says RKO-LIO is initialised, or gave up
     local log=$RUNS/latest/console.log
-    [[ -f $log && $(stat -c %Y "$log") -ge $START_TIME ]] && grep -q "Odometry map frame initialized" "$log"
+    [[ -f $log && $(stat -c %Y "$log") -ge $START_TIME ]] &&
+        grep -qE "Odometry map frame initialized|Cannot initialize" "$log"
 }
+# RKO-LIO's first scan came before any IMU message: it then never initialises (no gravity alignment),
+# and the wait above used to run out after 180 s (3 Dec). Restart SLAM instead.
+slam_init_failed() { grep -q "Cannot initialize" "$RUNS/latest/console.log" &&
+                     ! grep -q "Odometry map frame initialized" "$RUNS/latest/console.log"; }
 start_tilt_deg() {  # how far from level RKO-LIO thinks the robot started (degrees), from its init line
     grep -o "Estimated initial rotation \[se(3)\] is .*" "$RUNS/latest/console.log" | tail -1 |
         awk '{ printf "%.0f", sqrt($6 * $6 + $7 * $7) * 57.2958 }'
@@ -190,20 +199,23 @@ start_slam() {  # start_slam: SLAM in window 1, wait for RKO-LIO, retry if it st
         START_TIME=$(date +%s)
         # SLAM_AUX_CPUS: the bag recorder, run_logger and teleop_receiver move to the other cores
         # (odometry.launch.py / robot.launch.py): they only record or poll, and shared SLAM's cores.
-        window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL \
+        window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL lidar_pitch:=$LIDAR_PITCH lidar_upside_down:=$LIDAR_UPSIDE_DOWN \
 record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false)"
         wait_for "$SLAM_TIMEOUT" "RKO-LIO initialised" slam_initialised || return 1
         tilt=$(start_tilt_deg)
-        if [[ -n $tilt && $tilt -le $MAX_START_TILT_DEG ]]; then
+        if slam_init_failed; then
+            bad "RKO-LIO could not initialise (no IMU data at its first scan). Restarting SLAM ($attempt/3)"
+        elif [[ -n $tilt && $tilt -le $MAX_START_TILT_DEG ]]; then
             ok "SLAM started level (${tilt} deg)"; return 0
+        else
+            bad "SLAM started ${tilt:-?} deg from level (few IMU samples at start): the map would be tilted. Restarting SLAM ($attempt/3)"
         fi
-        bad "SLAM started ${tilt:-?} deg from level (few IMU samples at start): the map would be tilted. Restarting SLAM ($attempt/3)"
         tmux kill-window -t "$SESSION:slam" 2>/dev/null
         ros2 run p3at_real stop_all.sh > /dev/null 2>&1
         fresh_daemon
         sleep 1
     done
-    bad "SLAM kept starting tilted: check the lidar mount and that the robot is on level ground"
+    bad "SLAM kept starting badly: check the lidar mount (lidar_upside_down) and that the robot is on level ground"
     return 1
 }
 map_published() { timeout 6 ros2 topic echo --once /map --field info.width; }

@@ -75,6 +75,9 @@ class BeliefNode(Node):
         self.audio_max_reliability = p("audio_max_reliability", 0.8)
         self.polo_min_confidence = p("polo_min_confidence", 0.15)   # lowest direction confidence used
         self.camera_min_confidence = p("camera_min_confidence", 0.4)
+        # likelihood away from the people seen (1 at a person): 0.05 = one sighting counts ~20x, about
+        # as much as one clear Polo bearing (~100x inside its wedge vs outside). See camera_likelihood.
+        self.camera_floor = p("camera_floor", 0.05)
         self.camera_outside_sensing = p("camera_outside_sensing", True)
         self.camera_update_period_s = p("camera_update_period_s", 2.0)
         self.apply_misses = p("apply_misses", True)
@@ -233,7 +236,7 @@ class BeliefNode(Node):
             self.publish("sense_closed", [])
 
     def apply_camera(self, frame, trigger):
-        likelihood = core.camera_likelihood(frame["people"])
+        likelihood = core.camera_likelihood(frame["people"], floor=self.camera_floor)
         self.last_camera = {"people": [[float(xy[0]), float(xy[1]), c] for xy, _, c in frame["people"]],
                             "camera_xy": list(frame["camera_xy"]), "heading": frame["heading"],
                             "h_fov": frame["h_fov"], "miss": False}

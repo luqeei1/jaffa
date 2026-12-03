@@ -75,10 +75,14 @@ def generate_launch_description():
                  # 2D occupancy grid (z in base_link, which is at axle height ~0.11 m above the floor)
                  'RGBD/CreateOccupancyGrid': 'true', 'Grid/Sensor': '0',
                  'Grid/CellSize': '0.05', 'Grid/RangeMax': '15', 'Grid/RayTracing': 'true',
-                 'Grid/RangeMin': '0.4',         # same cut as /scan + RKO-LIO: no robot body / lidar self-hits
-                                                 # (they inflate into a lethal blob under the robot -> no Nav2 plan)
+                 'Grid/RangeMin': '0.4',         # lidar self-hits (from the lidar: the robot body is further, below)
+                 # The robot's own body, mast and sensors (lidar 1.1 m up, dome-down, since 3 Dec): a box
+                 # around base_link a little larger than the Nav2 footprint (0.48 x 0.45 m). Left in, they
+                 # inflate into a lethal blob under the robot -> no Nav2 plan.
+                 # 1.1 x 1.1 m: covers the self-hits up to 0.49 m from the centre that /scan also drops.
+                 'Grid/FootprintLength': '1.1', 'Grid/FootprintWidth': '1.1', 'Grid/FootprintHeight': '1.2',
                  'Grid/NormalsSegmentation': 'false',
-                 'Grid/MaxGroundHeight': '-0.05',   # below: floor (free)
+                 'Grid/MaxGroundHeight': '0.10',    # below: floor (free). 21 cm above it: see nav.launch.py scan_min_height
                  'Grid/MaxObstacleHeight': '0.35',  # up to robot height + margin: obstacle; above: ignored
              }]),
 

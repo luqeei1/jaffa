@@ -12,7 +12,9 @@ belief_node:
     grid_max_y: 8.0
     resolution: 0.05
     diffusion: 0.01                 # per update: lets the belief spread slowly (child may move)
-    half_life_s: 0.0                # > 0: old evidence fades with this half-life
+    # > 0: old evidence fades with this half-life. 30 s (3 Dec): with 0 the belief kept driving the
+    # robot to where people had been seen minutes earlier, after they had moved.
+    half_life_s: 30.0
     # Polo
     accept_unclassified: false      # true = any sound with a direction counts (use if Vosk is not installed)
     polo_requires_sensing: true     # only Polos that start while the robot is sensing (answers to "Marco")
@@ -22,7 +24,10 @@ belief_node:
                                     # Weak bearings count weakly anyway (reliability = confidence)
     # Camera
     camera_min_confidence: 0.4
-    camera_outside_sensing: true    # people seen while driving also count (every camera_update_period_s)
+    camera_floor: 0.05              # one sighting counts ~20x (was 1e-6: one sighting outweighed every Polo)
+    # false (3 Dec): only one camera update per sensing stop. With onlookers (2-4 people in view) the
+    # updates every 2 s while driving piled up on them and pulled the robot to the crowd.
+    camera_outside_sensing: false
     camera_update_period_s: 2.0
     apply_misses: true              # nobody seen during a sensing stop -> less likely inside the view
     miss_p_detect: 0.5

@@ -54,7 +54,10 @@ def generate_launch_description():
             default_value=PathJoinSubstitution([FindPackageShare('p3at_real'), 'config', 'nav2_params.yaml'])),
         # Height band (m, in base_link: axle height, floor at about -0.11) that counts as an obstacle.
         # Same band as the RTAB-Map grid in slam.launch.py.
-        DeclareLaunchArgument('scan_min_height', default_value='-0.05'),
+        # Lower edge 0.10 = 21 cm above the floor (3 Dec): the dome-down lidar, 1.26 m up, sees the floor at
+        # grazing angles and its returns reach up to ~-0.05 m (half the floor cells) and +0.11 m (1 %).
+        # With -0.05 the floor filled the costmap (5134 inscribed cells, 132 free) and every plan failed.
+        DeclareLaunchArgument('scan_min_height', default_value='0.10'),
         DeclareLaunchArgument('scan_max_height', default_value='0.35'),
 
         # 3D L2 cloud -> 2D 360° scan in base_link, for the costmaps
@@ -71,7 +74,11 @@ def generate_launch_description():
                 'angle_max': 3.14159,
                 'angle_increment': 0.0087,  # 0.5°
                 'scan_time': 0.1,
-                'range_min': 0.4,           # drop returns from the robot's own body (as RKO-LIO)
+                # drop returns from the robot's own body, measured from base_link. The dome-down lidar
+                # (3 Dec) sees down onto the robot: /scan had hits at 0.40-0.49 m on the left and rear in
+                # 50-86 % of scans, turning with the robot; Nav2 inflated them into a lethal ring around it
+                # and the search found no free goal. Footprint corners are at 0.33 m.
+                'range_min': 0.55,
                 'range_max': 15.0,
                 'use_inf': True,
             }],
