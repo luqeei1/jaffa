@@ -15,3 +15,8 @@ microphone_array:
     centered on the left/right axis
  
  I believe jetson and output speaker mounting doesnt matter
+
+ radar:
+    from middle of p3at forward = 14cm
+    right from p3at = 9cm
+    height from ground = 70cm

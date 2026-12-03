@@ -36,6 +36,9 @@ LIDAR_ROLL=${LIDAR_ROLL:-0.0297} LIDAR_PITCH=${LIDAR_PITCH:--0.0353}   # radians
 CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
 MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-180}   # mic board turned 180° (3 Dec)
+# LD2450 radar on USB (FTDI cable), into the belief map. RADAR=0 = run without it.
+RADAR=${RADAR:-1}
+RADAR_X=${RADAR_X:-0.14} RADAR_Y=${RADAR_Y:--0.09} RADAR_Z=${RADAR_Z:-0.59} RADAR_YAW_DEG=${RADAR_YAW_DEG:-0}
 YOLO_DEVICE=${YOLO_DEVICE:-0}
 # YOLO as a TensorRT FP16 engine (Orin: 22 ms per frame vs 45 ms for PyTorch). The engine is built
 # below, before anything starts, if it is missing (about 9 minutes, once; rebuild after a JetPack
@@ -283,7 +286,7 @@ lan_ip() {  # the address a laptop can reach (Wi-Fi), not the lidar link (192.16
 
 health() {  # health [quiet]: 0 if every input of the search is healthy; prints what is missing
     read_state
-    STATE_JSON=$STATE_JSON SIM=$SIM python3 - "${1:-}" <<'EOF'
+    STATE_JSON=$STATE_JSON SIM=$SIM RADAR=$RADAR python3 - "${1:-}" <<'EOF'
 import json, os, sys
 try:
     s = json.loads(os.environ["STATE_JSON"])
@@ -292,6 +295,8 @@ except Exception:
 h = s.get("health", {})
 need = ["tf_map_to_base", "goto_point_listening", "cmd_vel_mux_seen", "belief_node",
         "person_node", "audio_node", "speech_node"]
+if os.environ.get("RADAR") == "1":
+    need.append("radar_publisher")              # in sim, sim_world publishes the radar
 if os.environ.get("SIM") == "1":
     need.remove("cmd_vel_mux_seen")             # sim_world has no velocity mux
 missing = [k for k in need if not h.get(k)]
@@ -339,7 +344,9 @@ cmd()   { ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data
 estop() { ros2 topic pub -w 1 --once /estop std_msgs/msg/Bool "{data: $1}" > /dev/null && ok "e-stop $1"; }
 
 LAUNCH_ARGS="yolo_device:=$YOLO_DEVICE yolo_trt:=$([[ $YOLO_TRT == 1 ]] && echo true || echo false) cam_x:=$CAM_X cam_y:=$CAM_Y cam_z:=$CAM_Z cam_yaw_deg:=$CAM_YAW_DEG \
-cam_pitch_deg:=$CAM_PITCH_DEG mic_x:=$MIC_X mic_y:=$MIC_Y mic_z:=$MIC_Z mic_yaw_deg:=$MIC_YAW_DEG"
+cam_pitch_deg:=$CAM_PITCH_DEG mic_x:=$MIC_X mic_y:=$MIC_Y mic_z:=$MIC_Z mic_yaw_deg:=$MIC_YAW_DEG \
+radar:=$([[ $RADAR == 1 ]] && echo true || echo false) radar_x:=$RADAR_X radar_y:=$RADAR_Y radar_z:=$RADAR_Z \
+radar_yaw_deg:=$RADAR_YAW_DEG"
 EXTRA_STR=""
 [[ ${#EXTRA[@]} -gt 0 ]] && EXTRA_STR=$(printf '%q ' "${EXTRA[@]}")
 LAUNCH_ARGS+=" $EXTRA_STR"

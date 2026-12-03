@@ -10,6 +10,10 @@ What is added here:
     grid at import time and would miss configure_grid).
   * camera_miss_likelihood: "the camera looked here and saw nobody" lowers the belief inside
     its field of view. Without it the map keeps pointing at a spot that has been checked.
+  * radar_tracks / radar_likelihood: the LD2450's targets over one sensing stop, grouped into
+    the people it kept seeing, as a mixture of Gaussians (like the camera). The radar sees
+    every person, child or not, so its floor is higher than the camera's (it counts less).
+    "Nobody on the radar" reuses camera_miss_likelihood with the radar's field of view.
   * summarise: peak, how concentrated the belief is around it, entropy, for the planner and
     for display.
 """
@@ -91,7 +95,7 @@ def camera_likelihood(map_detections, floor=1e-6):
 
 
 def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_range=0.5, max_range=3.5):
-    """Negative evidence: inside the camera's view (and range) the child would probably have been
+    """Negative evidence (also used for the radar, with its own field of view and range): inside the camera's view (and range) the child would probably have been
     seen, so those cells keep only (1 - p_detect) of their weight. Walls are not ray-traced, so
     p_detect is kept moderate: a child hidden behind furniture is only made less likely, not ruled out.
     """
@@ -105,6 +109,72 @@ def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_r
     likelihood = np.ones(sf.XX.shape)
     likelihood[inside] = 1.0 - p_detect
     return likelihood
+
+
+def radar_targets_to_map(points, radar_to_map, min_range=0.3, max_range=6.0):
+    """Radar targets (x, y) in radar_link -> map-frame xy, dropping those outside the radar's range."""
+    rotation, translation = radar_to_map[:3, :3], radar_to_map[:3, 3]
+    out = []
+    for x, y in points:
+        if not (math.isfinite(x) and math.isfinite(y)) or not min_range <= math.hypot(x, y) <= max_range:
+            continue
+        out.append((rotation @ np.array([x, y, 0.0]) + translation)[:2].copy())
+    return out
+
+
+def radar_tracks(frames, cluster_radius=0.5, min_fraction=0.3):
+    """The people the radar kept seeing during one sensing stop.
+
+    frames: one list of map-frame xy targets per radar frame (empty list = frame with nobody).
+    Targets are grouped greedily: each joins the nearest group within cluster_radius of its
+    running mean, else starts a new one. The LD2450's slot numbers are not used: they can
+    swap between people. A group seen in fewer than min_fraction of the frames is dropped
+    (multipath ghosts and passers-by flicker in and out).
+
+    Returns [(xy (median), fraction of frames it was in)], strongest first.
+    """
+    if not frames:
+        return []
+    groups = []                                  # [{"sum": xy sum, "points": [...], "frames": set()}]
+    for index, targets in enumerate(frames):
+        for xy in targets:
+            xy = np.asarray(xy, dtype=float)
+            best, best_d = None, cluster_radius
+            for g in groups:
+                d = float(np.hypot(*(g["sum"] / len(g["points"]) - xy)))
+                if d <= best_d:
+                    best, best_d = g, d
+            if best is None:
+                best = {"sum": np.zeros(2), "points": [], "frames": set()}
+                groups.append(best)
+            best["sum"] += xy
+            best["points"].append(xy)
+            best["frames"].add(index)
+    tracks = []
+    for g in groups:
+        fraction = len(g["frames"]) / len(frames)
+        if fraction >= min_fraction:
+            tracks.append((np.median(np.array(g["points"]), axis=0), fraction))
+    return sorted(tracks, key=lambda t: -t[1])
+
+
+def radar_likelihood(tracks, std_m=0.3, floor=0.2):
+    """Mixture of isotropic Gaussians at the radar's people, weighted by how often each was seen.
+
+    Like camera_likelihood, the people are alternatives. floor = the likelihood away from them
+    (1 at a person): 0.2 = a radar person counts ~5x, less than a camera sighting (~20x),
+    because the radar cannot tell the child from an adult. Returns None if there are no tracks.
+    """
+    if not tracks:
+        return None
+    weights = np.array([f for _, f in tracks], dtype=float)
+    weights /= weights.sum()
+    mixture = np.zeros(sf.XX.shape)
+    for weight, (xy, _) in zip(weights, tracks):
+        d2 = (sf.XX - xy[0]) ** 2 + (sf.YY - xy[1]) ** 2
+        mixture += weight * np.exp(-0.5 * d2 / std_m ** 2)
+    mixture /= mixture.max()
+    return np.maximum(mixture, floor)
 
 
 def audio_map_likelihood(observation, mic_xy, mic_yaw, max_reliability=0.8, min_confidence=0.4):

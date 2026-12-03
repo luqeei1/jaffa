@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Bench test: real RealSense + real ReSpeaker -> person_node / audio_node -> belief_node.
+# Bench test: real RealSense + real ReSpeaker + real LD2450 radar -> person_node / audio_node /
+# radar_publisher -> belief_node. RADAR=0 leaves the radar out.
 # SLAM is faked by an identity map->odom->base_link TF. No robot driver, no Nav2, no goals.
 # Runs on ROS domain 77 so it cannot talk to anything else. Usage: marco_search/scripts/bench_sensors.sh [log dir]
 set -u
@@ -25,10 +26,16 @@ trap cleanup EXIT
 
 [[ $REAL_SLAM == 1 ]] || bg tf_map  ros2 run tf2_ros static_transform_publisher --frame-id map --child-frame-id odom
 [[ $REAL_SLAM == 1 ]] || bg tf_odom ros2 run tf2_ros static_transform_publisher --frame-id odom --child-frame-id base_link
-bg tf_cam  ros2 run tf2_ros static_transform_publisher --x 0.20 --z 0.45 --frame-id base_link --child-frame-id camera_link
+bg tf_cam  ros2 run tf2_ros static_transform_publisher --x 0.075 --z 0.94 --frame-id base_link --child-frame-id camera_link
 bg tf_opt  ros2 run tf2_ros static_transform_publisher --qx -0.5 --qy 0.5 --qz -0.5 --qw 0.5 \
            --frame-id camera_link --child-frame-id camera_color_optical_frame
-bg audio   ros2 launch marco_audio marco_audio.launch.py mic_x:=0.15 mic_z:=0.25 trigger_db:=10
+RADAR=${RADAR:-1}
+if [[ $RADAR == 1 ]]; then   # mount from mounting.txt (14 cm forward, 9 cm right, 70 cm up)
+    bg tf_radar ros2 run tf2_ros static_transform_publisher --x 0.14 --y -0.09 --z 0.59 \
+               --frame-id base_link --child-frame-id radar_link
+    bg radar   ros2 run radar_publisher radar_publisher
+fi
+bg audio   ros2 launch marco_audio marco_audio.launch.py mic_x:=0.0 mic_z:=1.02 mic_yaw_deg:=180.0 trigger_db:=10
 bg person  ros2 run --prefix "$REPO/rgbd/.venv/bin/python" marco_search person_node --ros-args \
            -r __node:=person_node --params-file "$PARAMS" -p device:=0
 bg belief  ros2 run marco_search belief_node --ros-args -r __node:=belief_node --params-file "$PARAMS"
@@ -38,11 +45,15 @@ bg dets    ros2 topic echo /marco/person/detections --no-arr
 echo "waiting for YOLO + RealSense + Vosk to load..."
 for i in $(seq 90); do grep -q "RealSense ready" "$OUT/person.log" && break; sleep 1; done
 grep -q "RealSense ready" "$OUT/person.log" && echo "camera ready after ${i}s" || echo "CAMERA NOT READY"
+if [[ $RADAR == 1 ]]; then
+    grep -q "LD2450 opened" "$OUT/radar.log" && echo "radar ready" || { echo "RADAR NOT READY:"; cat "$OUT/radar.log"; }
+fi
 sleep 5
 PUB="python3 $(dirname "$(readlink -f "$0")")/set_sensing.py"
 
 echo
-echo "SENSE window 1: stand 1-2 m in front of the camera, a little to one side."
+echo "SENSE window 1: stand 1.5-2 m in front of the robot, about 0.5 m to the ROBOT'S LEFT"
+echo "  (its left as it faces you = your right). Keep moving a little (sway) so the radar keeps you."
 read -rp "Press Enter when you are in place ... " _
 $PUB true
 for n in 3 2 1; do printf '  %s...' "$n"; sleep 1; done
@@ -50,12 +61,14 @@ printf '\n\033[1;33m>>> SAY POLO NOW <<<\033[0m\n'
 sleep 6
 $PUB false
 echo "  window 1 closed. What the belief map did with it:"
-grep -E "POLO|CAMERA|Camera|Polo|Sound ignored \(polo" "$OUT/belief.log" | sed 's/.*\]: /    /'
+grep -E "POLO|CAMERA|Camera|Polo|RADAR|Radar|Sound ignored \(polo" "$OUT/belief.log" | sed 's/.*\]: /    /'
+echo "  Check: CAMERA and RADAR should put you at about the same (x, y), with y POSITIVE (robot's left)."
+echo "  POLO's bearing should point the same way (positive deg). Radar y negative = launch radar_flip_x:=true."
 sleep 3
 echo "SENSE window 2: sensing on, synthetic Polo from 45 deg left (tests TF + belief path)"
 $PUB true
 sleep 1
-python3 "$(dirname "$0")/fake_polo.py" 45
+python3 "$(dirname "$0")/fake_polo.py" -135   # board turned 180 deg: -135 on the board = 45 deg left of the robot
 sleep 4
 lines=$(wc -l < "$OUT/belief.log")
 $PUB false

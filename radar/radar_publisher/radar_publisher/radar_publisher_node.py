@@ -7,12 +7,17 @@ What it does
     sensor's three target slots:
         radar/target<N>/x_pos_m   std_msgs/Float32   x position in metres (sideways, + = right)
         radar/target<N>/y_pos_m   std_msgs/Float32   y position in metres (straight out from sensor)
-    where N is 1, 2 or 3.
+    where N is 1, 2 or 3, and for the belief map (marco_search belief_node):
+        /radar/targets            geometry_msgs/PoseArray  every target in this frame, in frame_id
+                                  (radar_link: x straight out from the sensor, y left, z up),
+                                  stamped with the frame's arrival time. Published every tick with
+                                  fresh data, EMPTY when nobody is seen (that is evidence too).
 
 Behaviour when targets come and go
     - Only slots with a target are published. Empty slots stay silent.
     - When a target leaves, its x and y topics publish NaN once, then stop.
     - Slot numbers are the sensor's own slot order, not a persistent identity.
+    - /radar/targets is published whenever a fresh frame exists, with or without targets.
 
 Run it (after "colcon build" and "source install/setup.bash")
     ros2 launch radar_publisher radar_publisher.launch.py
@@ -25,6 +30,9 @@ Parameters
     baudrate         serial speed (default 256000, 8N1)
     publish_rate_hz  how often to publish the newest reading (default 10.0)
     stale_timeout_s  stop publishing if no frame has arrived for this long (default 1.0)
+    frame_id         TF frame of /radar/targets (default radar_link; the launch file of
+                     marco_search publishes base_link -> radar_link)
+    flip_x           true if the sensor is mounted upside down (mirrors left/right) (default false)
 """
 import math
 import threading
@@ -34,6 +42,8 @@ import rclpy
 import serial
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from geometry_msgs.msg import Pose, PoseArray
+from rclpy.duration import Duration
 from std_msgs.msg import Float32
 
 HEADER = bytes([0xAA, 0xFF, 0x03, 0x00])
@@ -158,12 +168,16 @@ class RadarPublisher(Node):
         self.declare_parameter('baudrate', 256000)
         self.declare_parameter('publish_rate_hz', 10.0)
         self.declare_parameter('stale_timeout_s', 1.0)
+        self.declare_parameter('frame_id', 'radar_link')
+        self.declare_parameter('flip_x', False)
 
         self.use_dummy = self.get_parameter('use_dummy').value
         port = self.get_parameter('port').value
         baudrate = self.get_parameter('baudrate').value
         rate = self.get_parameter('publish_rate_hz').value
         self.stale_timeout = self.get_parameter('stale_timeout_s').value
+        self.frame_id = self.get_parameter('frame_id').value
+        self.flip_x = self.get_parameter('flip_x').value
 
         self.reader = None
         self._t0 = time.monotonic()
@@ -184,33 +198,56 @@ class RadarPublisher(Node):
             self.x_pubs.append(self.create_publisher(Float32, f'radar/target{n}/x_pos_m', 10))
             self.y_pubs.append(self.create_publisher(Float32, f'radar/target{n}/y_pos_m', 10))
         self._was_active = [False] * N_SLOTS
+        self.targets_pub = self.create_publisher(PoseArray, '/radar/targets', 10)
 
         self.timer = self.create_timer(1.0 / rate, self.on_timer)
 
     def _current_slots(self):
-        """Newest slot data, or None if there is nothing fresh to publish."""
+        """(age of the frame in s, slot data), or None if there is nothing fresh to publish."""
         if self.use_dummy:
-            return dummy_slots(time.monotonic() - self._t0)
+            return 0.0, dummy_slots(time.monotonic() - self._t0)
         if self.reader.error:
             if not self._error_logged:
                 self.get_logger().error(f'Serial error: {self.reader.error}')
                 self._error_logged = True
             return None
         snap = self.reader.newest()
-        if snap is None or time.monotonic() - snap[0] > self.stale_timeout:
+        age = time.monotonic() - snap[0] if snap is not None else math.inf
+        if age > self.stale_timeout:
             return None  # don't publish stale or invented values
-        return snap[1]
+        return age, snap[1]
 
     def on_timer(self):
-        slots = self._current_slots()
-        if slots is None:
+        current = self._current_slots()
+        if current is None:
             return
+        age, slots = current
+        self._publish_targets(age, slots)
         for i, s in enumerate(slots):
             if s['active']:
                 self._publish(i, s['x_m'], s['y_m'])
             elif self._was_active[i]:
                 self._publish(i, math.nan, math.nan)  # target has left: say so once
             self._was_active[i] = s['active']
+
+    def _publish_targets(self, age, slots):
+        """All active slots as poses in radar_link (ROS axes: x out of the sensor, y left).
+
+        The LD2450's own x is sideways (+ = right, seen from behind the sensor) and its y is
+        straight out, so ROS x = sensor y and ROS y = -sensor x (flip_x mirrors that).
+        """
+        msg = PoseArray()
+        msg.header.frame_id = self.frame_id
+        msg.header.stamp = (self.get_clock().now() - Duration(seconds=age)).to_msg()
+        for s in slots:
+            if not s['active']:
+                continue
+            p = Pose()
+            p.position.x = float(s['y_m'])
+            p.position.y = float(s['x_m'] if self.flip_x else -s['x_m'])
+            p.orientation.w = 1.0
+            msg.poses.append(p)
+        self.targets_pub.publish(msg)
 
     def _publish(self, i, x, y):
         mx = Float32()

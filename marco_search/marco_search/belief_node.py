@@ -4,9 +4,11 @@
 In:
   /marco/audio/sound_event   marco_audio_msgs/SoundEvent   "Polo" bearings (audio_node)
   /marco/person/detections   marco_search_msgs/PersonDetections   people in the camera (person_node)
+  /radar/targets             geometry_msgs/PoseArray        LD2450 radar targets in radar_link
+                             (radar_publisher), empty when it sees nobody
   /marco/search/sensing      std_msgs/Bool (latched)        true while the robot stops to sense
   /marco/belief/reset        std_msgs/Empty                 back to a uniform belief
-  TF map <- mic_array_link / camera optical frame, at each measurement's time (SLAM provides
+  TF map <- mic_array_link / camera optical frame / radar_link, at each measurement's time (SLAM provides
   map -> odom -> base_link; the launch files provide the sensor mounts).
 
 Out:
@@ -26,6 +28,12 @@ When evidence is applied (each observation once):
                  seen, "nobody here" inside the camera's view (camera_miss_likelihood).
                  Outside sensing windows, frames with people update at most every
                  camera_update_period_s (if camera_outside_sensing).
+  radar          frames seen during a sensing window are kept (only then: the robot is still,
+                 as in the stop-start loop); when the window closes ONE update is made: the
+                 people it saw in at least radar_min_fraction of the frames (radar_tracks,
+                 mixture of Gaussians, radar_floor), or, if it saw nobody, "nobody here" inside
+                 its field of view (radar_miss_p_detect). Radar never ends the search: FOUND
+                 stays camera-only (search_manager).
 """
 import array
 import json
@@ -35,7 +43,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, PoseWithCovarianceStamped
+from geometry_msgs.msg import Point, PoseArray, PoseWithCovarianceStamped
 from nav_msgs.msg import MapMetaData, OccupancyGrid
 from rclpy.node import Node
 from rclpy.time import Time
@@ -84,6 +92,19 @@ class BeliefNode(Node):
         self.miss_p_detect = p("miss_p_detect", 0.5)
         self.miss_min_range = p("miss_min_range_m", 0.5)
         self.miss_max_range = p("miss_max_range_m", 3.5)
+        self.radar_enabled = p("radar_enabled", True)
+        self.radar_topic = p("radar_topic", "/radar/targets")
+        self.radar_frame = p("radar_frame", "radar_link")   # used if a message has no frame_id
+        self.radar_min_range = p("radar_min_range_m", 0.3)
+        self.radar_max_range = p("radar_max_range_m", 5.0)  # LD2450: 6 m on paper, ghosts near the end
+        self.radar_h_fov = math.radians(p("radar_h_fov_deg", 120.0))
+        self.radar_cluster_radius = p("radar_cluster_radius_m", 0.5)
+        self.radar_min_fraction = p("radar_min_fraction", 0.3)
+        self.radar_std = p("radar_std_m", 0.3)
+        self.radar_floor = p("radar_floor", 0.2)
+        self.radar_apply_misses = p("radar_apply_misses", True)
+        self.radar_miss_p_detect = p("radar_miss_p_detect", 0.3)
+        self.radar_min_frames = p("radar_min_frames", 5)
         self.summary_radius = p("summary_radius_m", 0.75)
         self.viz_ratio_max = p("viz_ratio_max", 20.0)
         self.bearing_length = p("bearing_marker_length_m", 6.0)
@@ -94,6 +115,8 @@ class BeliefNode(Node):
         self.last_update_wall = time.time()
         self.windows = []                 # [[open_s, close_s or None]] sensing windows
         self.frames = []                  # camera frames buffered during the open window
+        self.radar_frames = []            # radar frames buffered during the open window
+        self.last_radar = None
         self.last_camera_update = -math.inf
         self.last_audio = None            # for markers / summary
         self.last_camera = None
@@ -110,6 +133,8 @@ class BeliefNode(Node):
         self.entropy_pub = self.create_publisher(Float32, "/marco/belief/entropy", 10)
         self.create_subscription(SoundEvent, "/marco/audio/sound_event", self.on_sound, 20)
         self.create_subscription(PersonDetections, "/marco/person/detections", self.on_frame, 10)
+        if self.radar_enabled:
+            self.create_subscription(PoseArray, self.radar_topic, self.on_radar, 20)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
         self.create_subscription(Empty, "/marco/belief/reset", self.on_reset, 10)
         self.create_timer(5.0, lambda: self.publish("republish", [], full=False))   # keeps plots alive
@@ -128,12 +153,12 @@ class BeliefNode(Node):
         m = self.sensing_margin_s
         return any(a - m <= t <= (b if b is not None else math.inf) + m for a, b in self.windows)
 
-    def apply(self, trigger, used, audio=None, visual=None):
+    def apply(self, trigger, used, audio=None, visual=None, radar=None):
         if self.half_life_s > 0:
             now = time.time()
             self.filter.age(max(0.0, now - self.last_update_wall), self.half_life_s)
             self.last_update_wall = now
-        self.filter.update(audio=audio, visual=visual)
+        self.filter.update(audio=audio, visual=visual, radar=radar)
         self.updates += 1
         self.publish(trigger, used)
 
@@ -142,7 +167,8 @@ class BeliefNode(Node):
         self.filter.reset()
         self.updates = 0
         self.frames.clear()
-        self.last_audio = self.last_camera = None
+        self.radar_frames.clear()
+        self.last_audio = self.last_camera = self.last_radar = None
         self.get_logger().info("Belief reset to uniform")
         self.publish("reset", [])
 
@@ -153,6 +179,7 @@ class BeliefNode(Node):
                 self.windows.append([now, None])
                 self.windows = self.windows[-20:]
                 self.frames.clear()
+                self.radar_frames.clear()
             return
         if self.windows and self.windows[-1][1] is None:
             self.windows[-1][1] = now
@@ -214,7 +241,50 @@ class BeliefNode(Node):
             self.last_camera_update = t
             self.apply_camera(frame, "camera")
 
+    def on_radar(self, msg):
+        if not (self.windows and self.windows[-1][1] is None):
+            return                        # stop-start loop: radar counts only while the robot senses
+        stamp = Time.from_msg(msg.header.stamp)
+        frame_id = msg.header.frame_id or self.radar_frame
+        matrix, note = lookup_matrix(self.tf, self.map_frame, frame_id, stamp)
+        if matrix is None:
+            self.get_logger().warning(f"Radar frame ignored: no TF {self.map_frame} <- {frame_id}: {note}",
+                                      throttle_duration_sec=5.0)
+            return
+        targets = core.radar_targets_to_map([(p.position.x, p.position.y) for p in msg.poses], matrix,
+                                            self.radar_min_range, self.radar_max_range)
+        x, y, heading = core.planar_pose(matrix)
+        self.radar_frames.append({"targets": targets, "radar_xy": (x, y), "heading": heading, "tf": note})
+        self.radar_frames = self.radar_frames[-600:]
+
+    def close_radar_window(self):
+        frames, self.radar_frames = self.radar_frames, []
+        if not self.radar_enabled:
+            return
+        if len(frames) < self.radar_min_frames:
+            self.get_logger().info(f"Radar: only {len(frames)} frames in this stop (is radar_publisher running?): "
+                                   "no radar update")
+            return
+        tracks = core.radar_tracks([f["targets"] for f in frames], self.radar_cluster_radius,
+                                   self.radar_min_fraction)
+        last = frames[-1]
+        self.last_radar = {"people": [[float(xy[0]), float(xy[1]), round(fr, 2)] for xy, fr in tracks],
+                           "radar_xy": list(last["radar_xy"]), "heading": last["heading"],
+                           "frames": len(frames), "miss": not tracks}
+        if tracks:
+            text = ", ".join(f"({xy[0]:.2f}, {xy[1]:.2f}) in {fr:.0%} of frames" for xy, fr in tracks)
+            self.get_logger().info(f"RADAR: {len(tracks)} person(s) at {text} [{len(frames)} frames, TF {last['tf']}]")
+            likelihood = core.radar_likelihood(tracks, self.radar_std, self.radar_floor)
+            self.apply("sense_closed", ["radar"], radar=likelihood)
+        elif self.radar_apply_misses:
+            miss = core.camera_miss_likelihood(last["radar_xy"], last["heading"], self.radar_h_fov,
+                                               self.radar_miss_p_detect, self.radar_min_range, self.radar_max_range)
+            self.get_logger().info(f"Radar: nobody in {len(frames)} frames: lowering the belief inside its view "
+                                   f"(p_detect {self.radar_miss_p_detect})")
+            self.apply("sense_closed", ["radar_miss"], radar=miss)
+
     def close_window(self):
+        self.close_radar_window()
         frames, self.frames = self.frames, []
         with_people = [f for f in frames if f["people"]]
         if with_people:
@@ -305,6 +375,7 @@ class BeliefNode(Node):
                 "confidence": round(self.last_audio["confidence"], 2),
                 "mic_xy": [round(v, 2) for v in self.last_audio["mic_xy"]], "tf": self.last_audio["tf"]},
             "last_camera": self.last_camera,
+            "last_radar": self.last_radar,
         }
         self.summary_pub.publish(String(data=json.dumps(summary)))
         self.marker_pub.publish(self.markers(prob.header, s))
@@ -357,6 +428,18 @@ class BeliefNode(Node):
             for x, y, conf in c["people"]:
                 person = marker("camera_people", Marker.CYLINDER, (0.2, 1.0, 0.2, 0.9), (0.35, 0.35, 1.2))
                 person.pose.position.x, person.pose.position.y, person.pose.position.z = x, y, 0.6
+        if self.last_radar is not None:
+            r = self.last_radar
+            rx, ry = r["radar_xy"]
+            fov = marker("radar_view", Marker.LINE_STRIP, (1.0, 0.5, 0.0, 0.5) if r["miss"] else (1.0, 0.5, 0.0, 0.9),
+                         (0.03, 0, 0))
+            fov.points = [Point(x=rx, y=ry, z=0.05)] + [
+                Point(x=rx + self.radar_max_range * math.cos(r["heading"] + a),
+                      y=ry + self.radar_max_range * math.sin(r["heading"] + a), z=0.05)
+                for a in np.linspace(-self.radar_h_fov / 2, self.radar_h_fov / 2, 13)] + [Point(x=rx, y=ry, z=0.05)]
+            for x, y, fraction in r["people"]:
+                person = marker("radar_people", Marker.SPHERE, (1.0, 0.5, 0.0, 0.9), (0.3, 0.3, 0.3))
+                person.pose.position.x, person.pose.position.y, person.pose.position.z = x, y, 0.15
         return out
 
 

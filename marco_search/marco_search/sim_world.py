@@ -13,6 +13,9 @@ Plays:
   the child     after each "marco" clip, answers "Polo" from (child_x, child_y): a SoundEvent
                 with a noisy bearing, sent kws_delay_s after the word (like audio_node)
   cmd_vel_mux   /cmd_vel_mux/active ("nav" while driving, else "idle")
+  the radar     /radar/targets (PoseArray in radar_link, 10 Hz) like radar_publisher: the child, if
+                inside the radar's field of view and range, with position noise and dropouts
+                (radar:=false in the launch file turns it off). Mount from radar_x/y/yaw_deg.
 """
 import json
 import math
@@ -21,7 +24,7 @@ import random
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import PointStamped, TransformStamped
+from geometry_msgs.msg import Pose, PoseArray, PointStamped, TransformStamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from std_msgs.msg import Bool, Empty, String
@@ -52,6 +55,13 @@ class SimWorld(Node):
         self.answer_probability = p("answer_probability", 1.0)
         self.clip_s = p("clip_s", 1.0)
         self.mic_frame = p("mic_frame", "mic_array_link")
+        self.radar = p("radar", True)
+        self.radar_mount = (p("radar_x", 0.14), p("radar_y", -0.09), math.radians(p("radar_yaw_deg", 0.0)))
+        self.radar_frame = p("radar_frame", "radar_link")
+        self.radar_half_fov = math.radians(p("radar_h_fov_deg", 120.0)) / 2.0
+        self.radar_max_range = p("radar_max_range_m", 5.0)
+        self.radar_noise = p("radar_noise_m", 0.1)
+        self.radar_p_detect = p("radar_p_detect", 0.8)
 
         self.goal = None
         self.speaking_until = None
@@ -79,6 +89,9 @@ class SimWorld(Node):
         self.dt = 0.05
         self.create_timer(self.dt, self.step)
         self.create_timer(0.5, self.heartbeat)
+        if self.radar:
+            self.radar_pub = self.create_publisher(PoseArray, "/radar/targets", 10)
+            self.create_timer(0.1, self.radar_step)
         self.get_logger().info(f"SIM world: robot at ({self.x:.1f}, {self.y:.1f}), child hiding at "
                                f"({self.child[0]:.1f}, {self.child[1]:.1f}), room x {self.room[0]}..{self.room[1]}, "
                                f"y {self.room[2]}..{self.room[3]}")
@@ -195,6 +208,27 @@ class SimWorld(Node):
         msg.method, msg.type, msg.keyword = "sim", "keyword", "polo"
         self.sound_pub.publish(msg)
         self.get_logger().info(f"SIM child: 'Polo!' (heard at {math.degrees(azimuth):+.0f} deg from the mic)")
+
+    # ---- radar stand-in -----------------------------------------------------------------------
+    def radar_step(self):
+        mx, my, myaw = self.radar_mount
+        rx = self.x + mx * math.cos(self.yaw) - my * math.sin(self.yaw)
+        ry = self.y + mx * math.sin(self.yaw) + my * math.cos(self.yaw)
+        heading = self.yaw + myaw
+        dx, dy = self.child[0] - rx, self.child[1] - ry
+        msg = PoseArray()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.radar_frame
+        bearing = wrap(math.atan2(dy, dx) - heading)
+        distance = math.hypot(dx, dy)
+        if abs(bearing) <= self.radar_half_fov and distance <= self.radar_max_range \
+                and random.random() < self.radar_p_detect:
+            pose = Pose()
+            pose.position.x = distance * math.cos(bearing) + random.gauss(0.0, self.radar_noise)
+            pose.position.y = distance * math.sin(bearing) + random.gauss(0.0, self.radar_noise)
+            pose.orientation.w = 1.0
+            msg.poses.append(pose)
+        self.radar_pub.publish(msg)
 
     def heartbeat(self):
         self.speech_pub.publish(Bool(data=self.speaking_until is not None))

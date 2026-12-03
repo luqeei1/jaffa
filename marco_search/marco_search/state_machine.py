@@ -7,7 +7,7 @@
                              no clear Polo -> call again (at most marco_max_calls)
                      update: camera off, wait for the belief map             |
                      decide: planner -> goal (or stay and sense again) ------+
-          MOVE: drive for at most move_period_s (5 s), or until arrived / failed -> SENSE
+          MOVE: drive for at most move_period_s (10 s in search_demo.yaml), or until arrived / failed -> SENSE
     any state: person close in front of the camera -> FOUND ("found you", stop)
                e-stop -> PAUSED (start resumes, once the e-stop is released)
 

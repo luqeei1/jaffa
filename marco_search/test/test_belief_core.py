@@ -107,3 +107,75 @@ def test_weak_polo_bearing_is_used_but_counts_less_than_a_strong_one():
         assert abs(math.atan2(s["peak_xy"][1], s["peak_xy"][0]) - math.radians(30)) < math.radians(10)
         peaks[confidence] = s["peak_ratio"]
     assert 1.0 < peaks[0.23] < peaks[0.9]                           # weak evidence, same direction
+
+
+# ---- radar (LD2450) -------------------------------------------------------------------------------
+def _cell(x, y):
+    return int(round((y - sf.ys[0]) / 0.1)), int(round((x - sf.xs[0]) / 0.1))
+
+
+def test_radar_targets_go_through_the_mount_and_drop_out_of_range():
+    yaw = math.radians(90)                       # radar facing map +y, at (1, 0)
+    radar_to_map = np.eye(4)
+    radar_to_map[:2, :2] = [[math.cos(yaw), -math.sin(yaw)], [math.sin(yaw), math.cos(yaw)]]
+    radar_to_map[:2, 3] = [1.0, 0.0]
+    out = core.radar_targets_to_map([(2.0, 0.5), (0.1, 0.0), (7.0, 0.0), (math.nan, 1.0)], radar_to_map,
+                                    min_range=0.3, max_range=6.0)
+    assert len(out) == 1
+    assert out[0] == pytest.approx([0.5, 2.0])  # 2 m out (map +y), 0.5 m to the radar's left (map -x)
+
+
+def test_radar_tracks_keep_steady_people_and_drop_ghosts():
+    rng = np.random.default_rng(0)
+    frames = []
+    for k in range(50):
+        targets = [np.array([2.0, 1.0]) + rng.normal(0, 0.05, 2)]           # always there
+        if k % 2 == 0:
+            targets.append(np.array([3.0, -1.5]) + rng.normal(0, 0.05, 2))  # half the frames
+        if k == 7:
+            targets.append(np.array([-1.0, 3.0]))                           # one-frame ghost
+        frames.append(targets)
+    frames += [[] for _ in range(10)]                                       # nobody for a second
+    tracks = core.radar_tracks(frames, cluster_radius=0.5, min_fraction=0.3)
+    assert len(tracks) == 2
+    assert tracks[0][0] == pytest.approx([2.0, 1.0], abs=0.05) and tracks[0][1] == pytest.approx(50 / 60)
+    assert tracks[1][0] == pytest.approx([3.0, -1.5], abs=0.05) and tracks[1][1] == pytest.approx(25 / 60)
+    assert core.radar_tracks([[], [], []]) == []
+    assert core.radar_tracks([]) == []
+
+
+def test_radar_likelihood_counts_less_than_a_camera_sighting():
+    tracks = [(np.array([2.0, 1.0]), 0.9)]
+    radar = core.radar_likelihood(tracks, std_m=0.3, floor=0.2)
+    assert radar[_cell(2.0, 1.0)] == pytest.approx(1.0, rel=0.05)
+    assert radar[_cell(-2.0, -2.0)] == pytest.approx(0.2)
+    assert core.radar_likelihood([]) is None
+    fusion = sf.BeliefMapFilter(diffusion_amount=0.0)
+    used = fusion.update(radar=radar)[1]
+    assert used == ["radar"]
+    s = core.summarise(fusion.belief)
+    assert np.hypot(*(np.array(s["peak_xy"]) - [2.0, 1.0])) < 0.15
+    assert 4.0 < s["peak_ratio"] / (fusion.belief[_cell(-2.0, -2.0)] * fusion.belief.size) < 6.0
+
+
+def test_radar_and_polo_together_localise_the_child():
+    fusion = sf.BeliefMapFilter(diffusion_amount=0.0)
+    child = np.array([3.0, 2.0])
+    event = SimpleNamespace(keyword="polo", type="keyword", azimuth=math.atan2(child[1], child[0]),
+                            azimuth_std=math.radians(10), confidence=0.8)
+    likelihood, _ = core.audio_map_likelihood(sound_observation(event), (0.0, 0.0), 0.0)
+    fusion.update(audio=likelihood)
+    # radar sees the child and a bystander off the Polo bearing: the bearing picks the child
+    tracks = [(child + 0.1, 0.8), (np.array([2.0, -2.0]), 0.8)]
+    fusion.update(radar=core.radar_likelihood(tracks))
+    s = core.summarise(fusion.belief)
+    assert np.hypot(*(np.array(s["peak_xy"]) - child)) < 0.4
+
+
+def test_radar_miss_lowers_belief_inside_its_view_only():
+    miss = core.camera_miss_likelihood((0.0, 0.0), 0.0, math.radians(120), p_detect=0.3,
+                                       min_range=0.3, max_range=5.0)
+    assert miss[_cell(2.0, 0.0)] == pytest.approx(0.7)
+    assert miss[_cell(1.0, 1.5)] == pytest.approx(0.7)      # 56 deg off axis: inside +-60
+    assert miss[_cell(-2.0, 0.0)] == pytest.approx(1.0)     # behind
+    assert miss[_cell(0.5, 2.0)] == pytest.approx(1.0)      # 76 deg off axis: outside

@@ -2,7 +2,7 @@
 """search_manager: the game / search loop (state_machine.py) and the search planner (planner.py).
 
 Every cycle: stop, call "Marco", look and listen, let the belief map update, pick a goal from the
-belief map, drive towards it for at most move_period_s (5 s), repeat, until the camera sees a
+belief map, drive towards it for at most move_period_s (10 s in search_demo.yaml), repeat, until the camera sees a
 person close in front: "found you".
 
 Talks to:
@@ -13,7 +13,7 @@ Talks to:
   sensing     /marco/search/sensing (Bool, latched): true while stopped to look and listen.
               person_node runs YOLO then; belief_node accepts that window's Polo and camera.
   belief      /marco/belief/probability (BeliefGrid), /marco/belief/reset (Empty)
-  camera      /marco/person/detections (found check)
+  camera      /marco/person/detections (found check; the radar never triggers found)
   ears        /marco/audio/sound_event: a Polo ends the calling; none (or an unclear one) = call again
   safety      /cmd_vel_mux/active (estop -> PAUSED)
   operator    /marco/search/command (String): start | stop | pause | reset
@@ -264,6 +264,7 @@ class SearchManager(Node):
             "speech_node": self.count_publishers("/marco/speech/active") > 0,
             "audio_node": self.count_publishers("/marco/audio/sound_event") > 0,
             "person_node": self.count_publishers("/marco/person/detections") > 0,
+            "radar_publisher": self.count_publishers("/radar/targets") > 0,
             "nav2_costmap_age_s": age("costmap"),
             "camera_frame_age_s": age("camera"),
             "belief_age_s": age("belief"),
@@ -313,7 +314,7 @@ class SearchManager(Node):
         if b is None:
             out.status.append(status("belief", WARN, "no belief map yet"))
         else:
-            audio, camera = b.get("last_audio"), b.get("last_camera")
+            audio, camera, radar = b.get("last_audio"), b.get("last_camera"), b.get("last_radar")
             out.status.append(status(
                 "belief", OK, f"peak {b['peak_xy']} = {b['peak_ratio']:.1f}x uniform, "
                               f"{b['mass_near_peak']:.0%} of belief near it", [
@@ -324,7 +325,10 @@ class SearchManager(Node):
                      f"conf {audio['confidence']:.2f}, from {audio['mic_xy']}"),
                     ("last camera", "-" if camera is None else
                      ("nobody in view" if camera.get("miss") else
-                      f"{len(camera['people'])} person(s): {[p[:2] for p in camera['people']]}"))]))
+                      f"{len(camera['people'])} person(s): {[p[:2] for p in camera['people']]}")),
+                    ("last radar", "-" if radar is None else
+                     (f"nobody in {radar['frames']} frames" if radar.get("miss") else
+                      f"{len(radar['people'])} person(s): {[p[:2] for p in radar['people']]}"))]))
         h = snap["health"]
 
         def health(name, ok, good, bad, level=ERROR):
@@ -342,6 +346,8 @@ class SearchManager(Node):
         cam = h["camera_frame_age_s"]
         health("person_node", h["person_node"], "running" + ("" if cam is None else f", last frame {cam} s ago"),
                "not running: no camera evidence and no 'found'", WARN)
+        health("radar_publisher", h["radar_publisher"], "running",
+               "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
         health("cmd_vel_mux", h["cmd_vel_mux_seen"], "seen", "no /cmd_vel_mux/active: is robot.launch.py up?", WARN)
         self.diag_pub.publish(out)
 

@@ -10,10 +10,11 @@ Run it (after "colcon build" and "source install/setup.bash")
         live: the real sensor on the FTDI cable (/dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0) @ 256000
 
     ros2 launch radar_publisher radar_publisher.launch.py use_dummy:=true
-        no sensor needed: publishes a made-up target (present 14 s, gone 6 s)
+        no sensor needed: made-up data on a 30 s loop (target 1 present 25 s then gone 5 s,
+        target 2 present from 10 s to 20 s)
 
-    ros2 launch radar_publisher radar_publisher.launch.py port:=/dev/ttyUSB0 target_source:=motion
-        another serial port, and the sensor's moving target instead of its presence target
+    ros2 launch radar_publisher radar_publisher.launch.py port:=/dev/ttyUSB0
+        another serial port
 
     ros2 launch radar_publisher radar_publisher.launch.py --show-args
         lists every setting below with its default value
@@ -43,8 +44,6 @@ ARGS = [
      "serial speed of the LD2450"),
     ("publish_rate_hz", "10.0",
      "how many times a second to read the sensor and publish"),
-    ("target_source", "presence",
-     "presence = the sensor's presence target, motion = its moving target"),
 ]
 
 
@@ -85,23 +84,19 @@ def _setup(context, *args, **kwargs):
     rate = _number(context, "publish_rate_hz")
     if rate <= 0:
         raise ValueError(f"publish_rate_hz:={rate:g} must be more than 0")
-    source = _text(context, "target_source").lower()
-    if source not in ("presence", "motion"):
-        raise ValueError(f"target_source:={source} must be presence or motion")
 
     params = {
         "use_dummy": use_dummy,
         "port": _text(context, "port"),
         "baudrate": _whole_number(context, "baudrate"),
         "publish_rate_hz": rate,
-        "target_source": source,
     }
 
     if use_dummy:
-        summary = f"Radar: DUMMY data, {source} target, {rate:g} Hz"
+        summary = f"Radar: DUMMY data, {rate:g} Hz"
     else:
         summary = (f"Radar: LD2450 on {params['port']} @ {params['baudrate']}, "
-                   f"{source} target, {rate:g} Hz")
+                   f"{rate:g} Hz")
 
     return [
         LogInfo(msg=summary),

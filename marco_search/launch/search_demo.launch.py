@@ -17,7 +17,9 @@ What this file starts:
   camera_tf:=true  static TF base_link -> camera_link -> camera_color_optical_frame
   thermal:=true  thermal_node (OAK Thermal YOLO, distances from person_node's RealSense depth),
                  publishing /marco/thermal/detections in the colour camera frame. Needs camera:=true
-  belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections
+  radar:=true    radar_publisher (LD2450 on USB, /radar/targets) and static TF base_link -> radar_link
+                 (radar_x, radar_y, radar_z, radar_yaw_deg). With sim:=true, sim_world fakes the radar
+  belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections + radar targets
   search_manager the stop / call Marco / sense / plan / drive loop
   goto:=true     p3at_real goto_point.py --listen: turns /goto/goal into Nav2 goals
   foxglove:=true foxglove_bridge on ws://<robot>:8765 (if installed); open
@@ -46,6 +48,9 @@ ARGS = [
     ("camera", "true", "start person_node"),
     ("thermal", "false", "start thermal_node (OAK Thermal; distances from person_node's depth, so needs camera)"),
     ("camera_tf", "true", "publish the camera mount TF from here"),
+    ("radar", "true", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
+    ("radar_port", "", "radar serial port (empty = radar_publisher's default, the FTDI cable by id)"),
+    ("radar_flip_x", "false", "true if the LD2450 is mounted upside down (mirrors left and right)"),
     ("goto", "true", "start p3at_real goto_point.py --listen"),
     ("foxglove", "true", "start foxglove_bridge if it is installed"),
     ("foxglove_port", "8765", "foxglove_bridge port"),
@@ -73,6 +78,11 @@ ARGS = [
     ("cam_z", "0.94", "metres up"),
     ("cam_yaw_deg", "0.0", "camera heading relative to the robot front (90 = looking left)"),
     ("cam_pitch_deg", "0.0", "camera tilt, positive = looking down"),
+    # mounting.txt (2026-12-03): 14 cm forward, 9 cm right, 70 cm above the floor -> z 0.59
+    ("radar_x", "0.14", "radar position from base_link, metres forward"),
+    ("radar_y", "-0.09", "metres left (negative = right)"),
+    ("radar_z", "0.59", "metres up"),
+    ("radar_yaw_deg", "0.0", "direction the radar faces relative to the robot front (90 = left)"),
     ("child_x", "3.5", "sim only: where the simulated child hides (map frame)"),
     ("child_y", "1.5", "sim only"),
 ]
@@ -143,6 +153,25 @@ def _setup(context):
             arguments=["--qx", "-0.5", "--qy", "0.5", "--qz", "-0.5", "--qw", "0.5",
                        "--frame-id", "camera_link", "--child-frame-id", "camera_color_optical_frame"]))
 
+    radar = _flag(context, "radar")
+    if radar:
+        out.append(Node(
+            package="tf2_ros", executable="static_transform_publisher", name="radar_mount_tf",
+            arguments=["--x", _text(context, "radar_x"), "--y", _text(context, "radar_y"),
+                       "--z", _text(context, "radar_z"),
+                       "--yaw", str(math.radians(_number(context, "radar_yaw_deg"))),
+                       "--frame-id", "base_link", "--child-frame-id", "radar_link"]))
+        if not sim:
+            if _have("radar_publisher") is None:
+                notes.append("radar_publisher NOT FOUND: no radar (build radar/radar_publisher in this workspace)")
+            else:
+                radar_params = {"frame_id": "radar_link", "flip_x": _flag(context, "radar_flip_x")}
+                if _text(context, "radar_port"):
+                    radar_params["port"] = _text(context, "radar_port")
+                out.append(Node(package="radar_publisher", executable="radar_publisher", name="radar_publisher",
+                                output="screen", parameters=[radar_params]))
+                notes.append("radar: LD2450 -> /radar/targets -> belief map")
+
     # ---- ears and voice -----------------------------------------------------------------------
     if sim:
         out.append(Node(
@@ -150,7 +179,10 @@ def _setup(context):
             arguments=["--frame-id", "base_link", "--child-frame-id", "mic_array_link"]))
         out.append(Node(
             package="marco_search", executable="sim_world", name="sim_world", output="screen",
-            parameters=[{"child_x": _number(context, "child_x"), "child_y": _number(context, "child_y")}]))
+            parameters=[{"child_x": _number(context, "child_x"), "child_y": _number(context, "child_y"),
+                         "radar": radar, "radar_x": _number(context, "radar_x"),
+                         "radar_y": _number(context, "radar_y"),
+                         "radar_yaw_deg": _number(context, "radar_yaw_deg")}]))
         notes.append(f"SIM: child hiding at ({_text(context, 'child_x')}, {_text(context, 'child_y')})")
     elif _flag(context, "audio"):
         audio_share = _have("marco_audio")
@@ -199,7 +231,8 @@ def _setup(context):
                             output="screen", parameters=[params, {"run_when": _text(context, "run_when")}],
                             prefix=python))
     out.append(Node(package="marco_search", executable="belief_node", name="belief_node",
-                    output="screen", parameters=[params, {"accept_unclassified": _flag(context, "any_sound")}]))
+                    output="screen", parameters=[params, {"accept_unclassified": _flag(context, "any_sound"),
+                                                         "radar_enabled": radar}]))
     out.append(Node(package="marco_search", executable="search_manager", name="search_manager",
                     output="screen", parameters=[params, {"autostart": _flag(context, "autostart"),
                                                           "accept_unclassified": _flag(context, "any_sound")}]))

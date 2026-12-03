@@ -17,3 +17,49 @@ Edge Cases;
 
 ## State 2: Drive
 Plan an approproate path (perhaps limited by time or distance) then drive towards it using the appropriate navigation stack we have currently. Ensuring not to hit any obstacles.
+
+
+
+                         "start"
+            ┌──────┐  (resets belief)   ┌──────────────────────── SENSE ─────────────────────────┐
+            │ IDLE │ ─────────────────► │                                                        │
+            └──────┘                    │  ┌──────────┐  0.8 s          ┌──────────┐            │
+                                        │  │  SETTLE  │ ──────────────► │   CALL   │◄────────┐  │
+                ┌──────────────────────►│  │ cancel   │  (+1 s if the   │ say      │         │  │
+                │                       │  │ goal,    │  last plan had  │ "Marco"  │         │  │
+                │                       │  │ robot    │  no goal)       │ sensing  │         │  │
+                │                       │  │ stops    │                 │ ON (1st) │         │  │
+                │                       │  └──────────┘                 └────┬─────┘         │  │
+                │                       │                   clip ends        │               │  │
+                │                       │       (or 1.5 s silence / 6 s max) ▼               │  │
+                │                       │                              ┌──────────┐          │  │
+                │                       │                              │  LISTEN  │──────────┘  │
+                │                       │                              │ 5.0 s    │ no Polo with│
+                │                       │                              │ (3.7 s + │ conf ≥ 0.5  │
+                │                       │                              │ 1.3 s    │ AND calls<3:│
+                │                       │                              │ keyword  │ call again  │
+                │                       │                              │ delay)   │             │
+                │                       │                              └────┬─────┘             │
+                │                       │     Polo conf ≥ 0.5, OR 3 calls made                  │
+                │                       │                                   ▼                   │
+                │                       │                              ┌──────────┐             │
+                │                       │                              │  UPDATE  │ sensing OFF │
+                │                       │                              │ belief   │ → belief_node│
+                │                       │                              │ applies  │ applies the │
+                │                       │                              │ evidence │ camera +    │
+                │                       │                              └────┬─────┘ radar      │
+                │                       │       belief map published, or 2 s timeout            │
+                │                       │                                   ▼                   │
+                │                       │                              planner: goal?           │
+                │                       └──────────────────────────────────┬──────┬────────────┘
+                │                                          no goal ────────┘      │ goal
+                │                                          (back to SETTLE)       ▼
+                │                                                         ┌──────────────┐
+                │   ARRIVED, or 5 s of driving, or CANCELED               │     MOVE     │
+                └─────────────────────────────────────────────────────────│ Nav2 drives  │
+                    FAILED / BLOCKED / goal not taken within 8 s          │ to the goal  │
+                    (3 failures in a row → PAUSED)                        └──────────────┘
+
+   Any running state:  camera sees a person ≤ 1.6 m in front, 2 frames in a row ──► FOUND ("found you", stops)
+                       e-stop ──► PAUSED (release the e-stop, then "start" ──► SETTLE)
+                       "stop" ──► IDLE        "pause" ──► PAUSED

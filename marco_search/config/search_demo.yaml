@@ -33,6 +33,20 @@ belief_node:
     miss_p_detect: 0.5
     miss_min_range_m: 0.5
     miss_max_range_m: 3.5
+    # Radar (LD2450 via radar_publisher, /radar/targets). Only frames from a sensing stop count; one
+    # update when the stop ends. It sees every person, child or not, so it counts less than the camera.
+    radar_enabled: true             # launch sets this from radar:=
+    radar_topic: /radar/targets
+    radar_min_range_m: 0.3
+    radar_max_range_m: 5.0          # LD2450: 6 m on paper; targets past this are ignored
+    radar_h_fov_deg: 120.0          # LD2450: +-60 deg
+    radar_cluster_radius_m: 0.5     # targets this close across frames are the same person
+    radar_min_fraction: 0.3         # seen in at least 30 % of the stop's frames, else a ghost
+    radar_std_m: 0.3                # position spread of one radar person
+    radar_floor: 0.2                # one radar person counts ~5x (camera sighting ~20x)
+    radar_apply_misses: true        # nobody on the radar -> less likely inside its view
+    radar_miss_p_detect: 0.3        # kept low: a child keeping still may not show up on the radar
+    radar_min_frames: 5             # fewer frames in a stop = radar not running, no update
     summary_radius_m: 0.75
     viz_ratio_max: 20.0             # /marco/belief/grid: 100 = 20x the uniform probability
 
@@ -82,7 +96,7 @@ search_manager:
     autostart: false                # true = start searching as soon as TF and the belief map are up
     use_costmap: true               # move goals out of obstacles using /global_costmap/costmap
     search:
-      move_period_s: 5.0            # stop and sense at least this often while driving
+      move_period_s: 10.0           # stop and sense at least this often while driving (code default 5.0; 10 s on 3 Dec)
       settle_s: 0.8
       call_marco: true
       marco_clip: marco

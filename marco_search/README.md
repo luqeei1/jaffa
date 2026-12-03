@@ -1,7 +1,7 @@
 # marco_search: the integration demo loop
 
-This package joins the sensor stack to the navigation stack. Marco stops at least every 5 s, calls
-"Marco", looks with the RGB-D camera and listens for "Polo". He then updates the belief map of
+This package joins the sensor stack to the navigation stack. Marco stops at least every 10 s, calls
+"Marco", looks with the RGB-D camera, watches with the LD2450 radar and listens for "Polo". He then updates the belief map of
 where the child is, picks the next point to drive to and sends it to Nav2. He stops when the camera
 sees a person close in front of him and says "found you".
 
@@ -17,6 +17,8 @@ flowchart LR
     cam(["RealSense"]) --> person["person_node<br/>YOLO + depth"]
     audio -->|"/marco/audio/sound_event<br/>Polo bearing"| belief["belief_node<br/>Sid's BeliefMapFilter"]
     person -->|"/marco/person/detections"| belief
+    radar(["LD2450 radar<br/>(USB)"]) --> rpub["radar_publisher"]
+    rpub -->|"/radar/targets"| belief
     slam["SLAM: RTAB-Map + RKO-LIO<br/>TF map → base_link"] -.->|TF at each<br/>measurement's time| belief
     belief -->|"/marco/belief/probability"| manager["search_manager<br/>state machine + planner"]
     manager -->|"/marco/speech/say"| speech["speech_node"]
@@ -34,7 +36,7 @@ flowchart LR
 | `SENSE/call` | The camera detector switches on and Marco says "Marco" | the 0.7 s clip |
 | `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 3 calls per stop, then carry on | 3.7 + 1.3 s per call |
 | `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
-| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 5 s pass | at most 5 s |
+| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass | at most 10 s |
 
 The cycle then repeats. A person close in front of the camera gives `FOUND`, in any phase. An
 e-stop gives `PAUSED`.
@@ -46,6 +48,13 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
 - **Camera.** When the stop ends, the frame with the most confident people is applied as one update.
   If nobody was seen, the belief inside the camera's view is halved ("nobody here"). Without that
   step the map would keep pointing at a spot that has already been checked.
+- **Radar (LD2450).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
+  targets that stay within 0.5 m of each other across frames count as one person, and a person
+  seen in at least 30 % of the frames is applied as one update (a Gaussian, 0.3 m wide). The radar
+  sees every person, child or adult, so one radar person counts about 5x, less than a camera
+  sighting (about 20x). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
+  keeps 70 %: a child keeping still may not show up. The radar never ends the search: `FOUND`
+  is still the camera's.
 
 The planner reads the whole belief map, not just its peak:
 
@@ -63,7 +72,7 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
 1. **Sensor mounts.** They are given from `base_link`, the robot centre at axle height (0.11 m
    above the floor), in metres, with x forward, y left and z up. The defaults come from
    `mounting.txt` (3 Dec): camera (0.075, 0, 0.94), microphone (0, 0, 1.02)
-   and, passed to SLAM by `scripts/run_demo.sh`, lidar (0.20, -0.06, 1.142), upside down
+   radar (0.14, -0.09, 0.59) facing forward, and, passed to SLAM by `scripts/run_demo.sh`, lidar (0.20, -0.06, 1.142), upside down
    (`lidar_upside_down:=true`), height and tilt fitted to the floor (see `run_demo.sh`). The microphone board faces backwards (`mic_yaw_deg` 180). Check
    it: clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`; it should be
    about 0. If not, add minus that angle to `mic_yaw_deg`. A wrong yaw sends the robot the wrong way.
@@ -85,8 +94,15 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
 
    ```bash
    cd ~/marco_ws && source /opt/ros/humble/setup.bash
-   colcon build --symlink-install --packages-up-to marco_search marco_audio
+   colcon build --symlink-install --packages-up-to marco_search marco_audio radar_publisher
    ```
+
+   On the Jetson, `run_demo.sh` uses `~/marco_demo_ws`, built straight from this checkout:
+   `colcon build --symlink-install --base-paths <repo>/marco_search <repo>/marco_search_msgs
+   <repo>/marco_audio <repo>/marco_audio_msgs <repo>/radar/radar_publisher`.
+6. **Radar.** The LD2450 is on the FTDI USB cable at 256000 baud and runs on its own battery.
+   Check it with `python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_*` (PASS =
+   about 11 frames/s). No bytes at all = flat battery or a loose wire.
 
    SLAM and Nav2 keep their own workspace in `slam/` (see `slam/README.md`).
 
@@ -229,9 +245,10 @@ reads `/marco/person/detections`.
 | `/marco/person/depth` (+ `/camera_info`) | Image 16UC1 (mm), CameraInfo | person_node | depth aligned to colour, downsampled; only while subscribed (thermal_node) |
 | `/marco/thermal/detections` | marco_search_msgs/PersonDetections | thermal_node | thermal people with RealSense distances, in the colour optical frame |
 | `/marco/thermal/image/compressed` | CompressedImage | thermal_node | thermal image with boxes and distances |
+| `/radar/targets` | geometry_msgs/PoseArray | radar_publisher (sim_world with `sim:=true`) | LD2450 targets in `radar_link` (x out of the sensor, y left), 10 Hz, empty when nobody is seen |
 
 TF needed: `map → odom → base_link` (SLAM), `base_link → mic_array_link` (marco_audio launch),
-and `base_link → camera_link → camera_color_optical_frame` (this launch).
+`base_link → camera_link → camera_color_optical_frame` and `base_link → radar_link` (this launch).
 
 ## Settings
 
@@ -240,7 +257,7 @@ to need changing:
 
 | Setting | Default | Why change it |
 |---|---|---|
-| `search.move_period_s` | 5.0 | Stops to sense more or less often |
+| `search.move_period_s` | 10.0 | Stops to sense more or less often |
 | `search.listen_s` | 3.7 | Children who answer slowly |
 | `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
@@ -251,6 +268,9 @@ to need changing:
 | `thermal_node.depth_max_age_s` | 0.5 | How old the RealSense depth may be for a thermal distance |
 | `belief_node.miss_p_detect` | 0.5 | How strongly "nobody seen" counts |
 | `belief_node.accept_unclassified` | false | Launch argument `any_sound:=true` |
+| `belief_node.radar_floor` | 0.2 | How much one radar person counts (lower = more) |
+| `belief_node.radar_miss_p_detect` | 0.3 | How strongly "nobody on the radar" counts |
+| launch `radar`, `radar_x/y/z`, `radar_yaw_deg`, `radar_flip_x` | true, mounting.txt, 0, false | No radar (`RADAR=0` for `run_demo.sh`), a moved or upside-down sensor |
 
 ## Tests
 
@@ -258,9 +278,9 @@ to need changing:
 cd $REPO/marco_search && python3 -m pytest -q test
 ```
 
-These 42 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
+These 48 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
 mixtures, the camera-miss evidence, all planner modes, free-space goal fixing, the state
-machine's timing, failure handling, found and e-stop, and the thermal distances from RealSense
+machine's timing, failure handling, found and e-stop, the radar's tracks, weight and misses, and the thermal distances from RealSense
 depth (thermal_core, with the real calibration). They need no ROS nodes.
 
 ## Not done yet
