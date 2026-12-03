@@ -21,7 +21,7 @@ Run it (after "colcon build" and "source install/setup.bash")
 
 Parameters
     use_dummy        true = no sensor, publish a made-up signal (default false)
-    port             serial port of the sensor (default /dev/ttyUSB0, FTDI cable)
+    port             serial port of the sensor (default /dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0, the FTDI cable)
     baudrate         serial speed (default 256000, 8N1)
     publish_rate_hz  how often to publish the newest reading (default 10.0)
     stale_timeout_s  stop publishing if no frame has arrived for this long (default 1.0)
@@ -154,7 +154,7 @@ class RadarPublisher(Node):
     def __init__(self):
         super().__init__('radar_publisher')
         self.declare_parameter('use_dummy', False)
-        self.declare_parameter('port', '/dev/ttyUSB0')
+        self.declare_parameter('port', '/dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0')
         self.declare_parameter('baudrate', 256000)
         self.declare_parameter('publish_rate_hz', 10.0)
         self.declare_parameter('stale_timeout_s', 1.0)

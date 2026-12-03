@@ -3,7 +3,7 @@
 <package format="3">
   <name>radar_publisher</name>
   <version>0.1.0</version>
-  <description>Publishes the C4002 mmWave radar's target distance and energy on ROS 2 topics.</description>
+  <description>Publishes the HLK-LD2450 mmWave radar's target x/y positions on ROS 2 topics.</description>
   <maintainer email="MAadinP@users.noreply.github.com">MAadinP</maintainer>
   <license>Coursework, licence not yet chosen</license>
 
@@ -12,7 +12,7 @@
   <!-- needed by launch/radar_publisher.launch.py -->
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
-  <!-- The C4002 driver library (c4002) is installed with pip; it is only needed when use_dummy is false. -->
+  <!-- Reads the LD2450 with pyserial (python3-serial); only needed when use_dummy is false. -->
 
   <export>
     <build_type>ament_python</build_type>

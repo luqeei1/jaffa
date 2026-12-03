@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 """
-test_ldk2450_jetson.py - checks the HLK-LD2450 radar over UART on the Jetson Orin Nano, and can
-stream and plot its presence detections live. Presence only: speed and direction are not shown.
+test_ldk2450_jetson.py - checks the HLK-LD2450 radar over a USB-UART adapter on the Jetson Orin Nano,
+and can stream and plot its presence detections live. Presence only: speed and direction are not shown.
 
-Wiring (Jetson 40-pin header -> LD2450)
-    5V  -> external 5 V supply (needs > 200 mA, ~120 mA typical). NOT Jetson pin 2/4.
-    GND -> external supply GND and Jetson pin 9 (the grounds must be shared)
-    TX  -> Jetson pin 10 (RX)
+Wiring (LD2450 -> USB-UART adapter plugged into the Jetson, shows up as /dev/ttyUSB1)
+    5V  -> external 5 V supply (needs > 200 mA, ~120 mA typical)
+    GND -> external supply GND and adapter GND (the grounds must be shared)
+    TX  -> adapter RX
     RX  -> leave unconnected (this script only listens)
-    Pins 8/10 are /dev/ttyTHS1, 256000 baud, 8N1. The LD2450 uses 3.3 V logic, so no level shifter.
+    256000 baud, 8N1. The LD2450 uses 3.3 V logic: set the adapter to 3.3 V if it has a jumper.
+    To use the Jetson header UART instead (sensor TX -> pin 10, GND -> pin 9), pass --port /dev/ttyTHS1.
 
 Modes
-    python3 test_ldk2450_jetson.py                one-off check: do valid frames arrive?
-    python3 test_ldk2450_jetson.py --stream       print every frame until Ctrl+C
-    python3 test_ldk2450_jetson.py --plot         live window: top-down view + distance over time
-    python3 test_ldk2450_jetson.py --plot --demo  the same window with made-up data (no sensor needed)
-    python3 test_ldk2450_jetson.py --web          the same live view as a web page, for SSH / VS Code Remote
+    python3 test_ld2450_jetson.py                one-off check: do valid frames arrive?
+    python3 test_ld2450_jetson.py --stream       print every frame until Ctrl+C
+    python3 test_ld2450_jetson.py --plot         live window: top-down view + distance over time
+    python3 test_ld2450_jetson.py --plot --demo  the same window with made-up data (no sensor needed)
+    python3 test_ld2450_jetson.py --web          the same live view as a web page, for SSH / VS Code Remote
                                                   (open http://localhost:8050 on your laptop)
 
 Options
-    --port /dev/ttyTHS1   --baud 256000   --seconds 5 (check mode)
+    --port /dev/ttyUSB1   --baud 256000   --seconds 5 (check mode)
     --window 30 (seconds of history in the plot)   --range 6 (max distance shown, m)
 
 Frame format (30 bytes, ~10 Hz): AA FF 03 00 | 3 x [x, y, speed, resolution] | 55 CC
@@ -148,7 +149,8 @@ def run_check(args):
         ser = serial.Serial(args.port, args.baud, timeout=0.1)
     except serial.SerialException as e:
         print(f"FAIL: can't open {args.port}: {e}")
-        print("      Is something else using it (radar_publisher)? Are you in the 'dialout' group?")
+        print("      Is the USB-UART adapter plugged in (ls /dev/ttyUSB*)? Is something else using it")
+        print("      (radar_publisher)? Are you in the 'dialout' group?")
         return 2
     ser.reset_input_buffer()
 
@@ -168,7 +170,7 @@ def run_check(args):
         return 0
     if total == 0:
         print("\nRESULT: FAIL - no bytes at all. Check 5 V on the sensor (blue RUN LED on), that GND is")
-        print("shared with the Jetson, and that sensor TX goes to Jetson pin 10 (RX).")
+        print("shared with the USB-UART adapter, and that sensor TX goes to the adapter's RX.")
         return 1
     print("\nRESULT: FAIL - bytes arrive but no valid frames. Check that the baud rate is 256000, that the")
     print("wires are firm, and that the 5 V supply is steady (the sensor draws ~120 mA, peaks above 200 mA).")
@@ -278,7 +280,8 @@ def open_source(args):
         return SerialSource(args.port, args.baud)
     except serial.SerialException as e:
         print(f"FAIL: can't open {args.port}: {e}")
-        print("      Is something else using it (radar_publisher)? Are you in the 'dialout' group?")
+        print("      Is the USB-UART adapter plugged in (ls /dev/ttyUSB*)? Is something else using it")
+        print("      (radar_publisher)? Are you in the 'dialout' group?")
         return None
 
 
@@ -395,7 +398,7 @@ def build_view(source, window_s=30.0, max_range=MAX_RANGE_M):
             status.set_text("NO DATA")
             status.set_color("#b42318")
             detail.set_text(f"nothing from the sensor for {waited:.0f} s - check 5 V, shared GND, "
-                            f"sensor TX -> pin 10, and baud rate")
+                            f"sensor TX -> adapter RX, and baud rate")
             clear_dots()
             return []
 
@@ -542,7 +545,7 @@ def run_plot(source, window_s, max_range):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", default="/dev/ttyTHS1")
+    ap.add_argument("--port", default="/dev/ttyUSB1")
     ap.add_argument("--baud", type=int, default=DEFAULT_BAUD)
     ap.add_argument("--seconds", type=float, default=5.0, help="check mode: how long to listen (default 5)")
     mode = ap.add_mutually_exclusive_group()

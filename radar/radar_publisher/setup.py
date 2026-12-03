@@ -19,7 +19,7 @@ setup(
     zip_safe=True,
     maintainer="MAadinP",
     maintainer_email="MAadinP@users.noreply.github.com",
-    description="Publishes the C4002 mmWave radar's target distance and energy on ROS 2 topics.",
+    description="Publishes the HLK-LD2450 mmWave radar's target x/y positions on ROS 2 topics.",
     license="Coursework, licence not yet chosen",
     entry_points={
         "console_scripts": [

@@ -1,0 +1,40 @@
+running egg_info
+creating ../build/radar_publisher/radar_publisher.egg-info
+writing ../build/radar_publisher/radar_publisher.egg-info/PKG-INFO
+writing dependency_links to ../build/radar_publisher/radar_publisher.egg-info/dependency_links.txt
+writing entry points to ../build/radar_publisher/radar_publisher.egg-info/entry_points.txt
+writing requirements to ../build/radar_publisher/radar_publisher.egg-info/requires.txt
+writing top-level names to ../build/radar_publisher/radar_publisher.egg-info/top_level.txt
+writing manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+reading manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+writing manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+running build
+running build_py
+creating /home/jaffa/jaffa/radar/build/radar_publisher/build
+creating /home/jaffa/jaffa/radar/build/radar_publisher/build/lib
+creating /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+copying radar_publisher/radar_publisher_node.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+copying radar_publisher/radar_publisher_node_old.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+copying radar_publisher/__init__.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+running install
+running install_lib
+creating /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/radar_publisher_node.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/radar_publisher_node_old.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/__init__.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/radar_publisher_node.py to radar_publisher_node.cpython-310.pyc
+byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/radar_publisher_node_old.py to radar_publisher_node_old.cpython-310.pyc
+byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/__init__.py to __init__.cpython-310.pyc
+running install_data
+creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index
+creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index
+creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index/packages
+copying resource/radar_publisher -> /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index/packages
+copying package.xml -> /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher
+creating /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher/launch
+copying launch/radar_publisher.launch.py -> /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher/launch
+running install_egg_info
+Copying ../build/radar_publisher/radar_publisher.egg-info to /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher-0.1.0-py3.10.egg-info
+running install_scripts
+Installing radar_publisher script to /home/jaffa/jaffa/radar/install/radar_publisher/lib/radar_publisher
+writing list of installed files to '/home/jaffa/jaffa/radar/build/radar_publisher/install.log'

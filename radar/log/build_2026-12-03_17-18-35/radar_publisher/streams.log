@@ -1,0 +1,42 @@
+[1.384s] Invoking command in '/home/jaffa/jaffa/radar/radar_publisher': PYTHONPATH=/home/jaffa/jaffa/radar/build/radar_publisher/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../build/radar_publisher build --build-base /home/jaffa/jaffa/radar/build/radar_publisher/build install --record /home/jaffa/jaffa/radar/build/radar_publisher/install.log --install-scripts $base/lib/radar_publisher --single-version-externally-managed install_data
+[1.927s] running egg_info
+[1.928s] creating ../build/radar_publisher/radar_publisher.egg-info
+[1.929s] writing ../build/radar_publisher/radar_publisher.egg-info/PKG-INFO
+[1.930s] writing dependency_links to ../build/radar_publisher/radar_publisher.egg-info/dependency_links.txt
+[1.930s] writing entry points to ../build/radar_publisher/radar_publisher.egg-info/entry_points.txt
+[1.931s] writing requirements to ../build/radar_publisher/radar_publisher.egg-info/requires.txt
+[1.931s] writing top-level names to ../build/radar_publisher/radar_publisher.egg-info/top_level.txt
+[1.931s] writing manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+[1.935s] reading manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+[1.936s] writing manifest file '../build/radar_publisher/radar_publisher.egg-info/SOURCES.txt'
+[1.937s] running build
+[1.938s] running build_py
+[1.938s] creating /home/jaffa/jaffa/radar/build/radar_publisher/build
+[1.938s] creating /home/jaffa/jaffa/radar/build/radar_publisher/build/lib
+[1.939s] creating /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+[1.939s] copying radar_publisher/radar_publisher_node.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+[1.939s] copying radar_publisher/radar_publisher_node_old.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+[1.939s] copying radar_publisher/__init__.py -> /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher
+[1.940s] running install
+[1.940s] running install_lib
+[1.942s] creating /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+[1.943s] copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/radar_publisher_node.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+[1.943s] copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/radar_publisher_node_old.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+[1.943s] copying /home/jaffa/jaffa/radar/build/radar_publisher/build/lib/radar_publisher/__init__.py -> /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher
+[1.944s] byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/radar_publisher_node.py to radar_publisher_node.cpython-310.pyc
+[1.949s] byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/radar_publisher_node_old.py to radar_publisher_node_old.cpython-310.pyc
+[1.951s] byte-compiling /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher/__init__.py to __init__.cpython-310.pyc
+[1.951s] running install_data
+[1.952s] creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index
+[1.952s] creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index
+[1.953s] creating /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index/packages
+[1.953s] copying resource/radar_publisher -> /home/jaffa/jaffa/radar/install/radar_publisher/share/ament_index/resource_index/packages
+[1.953s] copying package.xml -> /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher
+[1.953s] creating /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher/launch
+[1.954s] copying launch/radar_publisher.launch.py -> /home/jaffa/jaffa/radar/install/radar_publisher/share/radar_publisher/launch
+[1.954s] running install_egg_info
+[1.957s] Copying ../build/radar_publisher/radar_publisher.egg-info to /home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages/radar_publisher-0.1.0-py3.10.egg-info
+[1.960s] running install_scripts
+[2.009s] Installing radar_publisher script to /home/jaffa/jaffa/radar/install/radar_publisher/lib/radar_publisher
+[2.009s] writing list of installed files to '/home/jaffa/jaffa/radar/build/radar_publisher/install.log'
+[2.082s] Invoked command in '/home/jaffa/jaffa/radar/radar_publisher' returned '0': PYTHONPATH=/home/jaffa/jaffa/radar/build/radar_publisher/prefix_override:/usr/lib/python3/dist-packages/colcon_core/task/python/colcon_distutils_commands:/home/jaffa/jaffa/radar/install/radar_publisher/lib/python3.10/site-packages:${PYTHONPATH} /usr/bin/python3 -W ignore:setup.py install is deprecated -W ignore:easy_install command is deprecated setup.py egg_info --egg-base ../build/radar_publisher build --build-base /home/jaffa/jaffa/radar/build/radar_publisher/build install --record /home/jaffa/jaffa/radar/build/radar_publisher/install.log --install-scripts $base/lib/radar_publisher --single-version-externally-managed install_data

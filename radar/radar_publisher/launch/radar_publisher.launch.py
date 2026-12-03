@@ -1,13 +1,13 @@
 """
-radar_publisher.launch.py - starts the C4002 radar publisher with one command.
+radar_publisher.launch.py - starts the LD2450 radar publisher with one command.
 
 What it starts
-    radar_publisher   reads the C4002 mmWave radar (or makes up dummy data) and publishes
-                      radar/target_distance_m and radar/target_energy (std_msgs/Float32)
+    radar_publisher   reads the LD2450 mmWave radar (or makes up dummy data) and publishes
+                      radar/target<N>/x_pos_m and y_pos_m for N = 1..3 (std_msgs/Float32)
 
 Run it (after "colcon build" and "source install/setup.bash")
     ros2 launch radar_publisher radar_publisher.launch.py
-        live: the real sensor on /dev/ttyTHS1
+        live: the real sensor on the FTDI cable (/dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0) @ 256000
 
     ros2 launch radar_publisher radar_publisher.launch.py use_dummy:=true
         no sensor needed: publishes a made-up target (present 14 s, gone 6 s)
@@ -36,11 +36,11 @@ PACKAGE = "radar_publisher"
 # name, default (always written as text), what it means
 ARGS = [
     ("use_dummy", "false",
-     "true = no sensor, publish made-up data. false = read the real C4002"),
-    ("port", "/dev/ttyTHS1",
-     "serial port the C4002 is plugged into (a /dev/serial/by-id/... path also works)"),
-    ("baudrate", "115200",
-     "serial speed of the C4002"),
+     "true = no sensor, publish made-up data. false = read the real LD2450"),
+    ("port", "/dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0",
+     "serial port the LD2450 is plugged into (a /dev/serial/by-id/... path also works)"),
+    ("baudrate", "256000",
+     "serial speed of the LD2450"),
     ("publish_rate_hz", "10.0",
      "how many times a second to read the sensor and publish"),
     ("target_source", "presence",
@@ -100,7 +100,7 @@ def _setup(context, *args, **kwargs):
     if use_dummy:
         summary = f"Radar: DUMMY data, {source} target, {rate:g} Hz"
     else:
-        summary = (f"Radar: C4002 on {params['port']} @ {params['baudrate']}, "
+        summary = (f"Radar: LD2450 on {params['port']} @ {params['baudrate']}, "
                    f"{source} target, {rate:g} Hz")
 
     return [
