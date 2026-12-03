@@ -61,6 +61,13 @@ PRE_S = 0.30        # sound handed to the recogniser: from this long before the 
 POST_S = 1.00       # ...to this long after. "Polo!" lasts about half a second.
 EARLY_S = 0.35      # the word may start up to this long BEFORE the detected start of the sound
 LATE_S = 0.30       # ...or up to this long AFTER it. Outside that, it belongs to another sound.
+# A word that starts later than LATE_S but within LATE_MAX_S of the sound's start is still taken by
+# KeywordSpotter.spot, with its offset, so audio_node measures its direction at the word, not at the
+# sound's start. The sound detector keeps a sound open until 0.35 s of quiet, so a breath or the
+# echo of Marco's own voice followed at once by "Polo!" is ONE sound that starts before the word.
+# On 3 Dec such a Polo (recognised 0.63, inside the listening window) was dropped and Marco called
+# again.
+LATE_MAX_S = 0.65
 MIN_AUDIO_S = 0.30  # less sound than this cannot hold a word: do not even try
 TARGET_PEAK = 0.5   # quiet sound is turned up until its loudest sample reaches this (1 = maximum)
 MAX_GAIN = 300.0    # ...but never by more than this (about 50 dB), so silence stays silence
@@ -104,13 +111,16 @@ def how_to_install():
             f"  and unzip {MODEL_URL} into ~/marco_ws/models/")
 
 
-def choose_keyword(found, onset_s, words=WORDS, min_conf=MIN_CONF, early_s=EARLY_S, late_s=LATE_S):
+def choose_keyword(found, onset_s, words=WORDS, min_conf=MIN_CONF, early_s=EARLY_S, late_s=LATE_S,
+                   with_offset=False):
     """Pick the keyword that belongs to the sound that started at onset_s.
 
     found    what the recogniser heard: a list of {"word", "conf", "start", "end"}, times in
              seconds from the start of the piece of sound it was given
     onset_s  where in that piece the sound started
     Returns (keyword, confidence). ("", 0.0) means: no keyword.
+    with_offset=True: (keyword, confidence, offset), offset = seconds from the sound's start to the
+    word's start (+ = later), 0.0 when there is no keyword.
     """
     best = None
     for item in found:
@@ -120,7 +130,9 @@ def choose_keyword(found, onset_s, words=WORDS, min_conf=MIN_CONF, early_s=EARLY
         if not (-early_s <= offset <= late_s):
             continue
         if best is None or abs(offset) < best[0]:
-            best = (abs(offset), item["word"], float(item["conf"]))
+            best = (abs(offset), item["word"], float(item["conf"]), offset)
+    if with_offset:
+        return (best[1], best[2], best[3]) if best else ("", 0.0, 0.0)
     return (best[1], best[2]) if best else ("", 0.0)
 
 
@@ -175,12 +187,14 @@ class KeywordSpotter:
         that piece the sound started. Returns a dictionary:
             keyword   "marco", "polo" or "" (no keyword)
             conf      the recogniser's confidence in that word, 0..1 (0 if no keyword)
+            offset    seconds from the sound's start to the word's start (up to LATE_MAX_S)
             heard     everything it heard, as text with confidences, for the log
         """
         found = self.listen(audio)
-        keyword, conf = choose_keyword(found, onset_s, self.words, self.min_conf)
+        keyword, conf, offset = choose_keyword(found, onset_s, self.words, self.min_conf,
+                                               late_s=LATE_MAX_S, with_offset=True)
         heard = " ".join(f"{w['word']}:{w['conf']:.2f}" for w in found)
-        return dict(keyword=keyword, conf=conf, heard=heard, found=found)
+        return dict(keyword=keyword, conf=conf, offset=offset, heard=heard, found=found)
 
 
 def pick_channel(block, channel):

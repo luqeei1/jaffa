@@ -18,7 +18,7 @@ from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunch
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -33,7 +33,24 @@ RECORD_TOPICS = [
     '/cmd_vel_smoothed', '/cmd_vel_nav_safe',     # smoother out, collision_monitor out
     '/global_costmap/costmap', '/local_costmap/costmap',            # 1 Hz / 2 Hz, full grids
     '/goal_pose', '/navigate_to_pose/_action/status',               # goals (status is a hidden topic)
+    '/goto/goal', '/goto/status',                                   # goto_point.py requests + alerts
+    # marco_search demo (standard message types only, so the recorder needs no Marco workspace)
+    '/marco/search/state', '/marco/search/phase', '/marco/search/events', '/marco/search/goal',
+    '/marco/search/sensing', '/marco/belief/grid', '/marco/belief/estimate', '/marco/belief/summary',
+    '/marco/speech/say', '/marco/speech/active', '/diagnostics',
 ]
+RAW_TOPICS = ['/unilidar/cloud', '/unilidar/imu']
+# record_raw:=false: everything above but the raw lidar cloud and IMU. Recording those costs the
+# recorder ~60 % of a core; with Nav2 and the marco_search demo also running, the lidar driver then
+# fell behind, dropped packets and RKO-LIO's pose ran away (26 Nov).
+LIGHT_TOPICS = [t for t in RECORD_TOPICS if t not in RAW_TOPICS]
+
+# SLAM_AUX_CPUS (environment, e.g. "3-5", set by marco_search/scripts/run_demo.sh): CPUs for the
+# bag recorder and run_logger, which only record and need not share SLAM's cores. Together they used
+# ~45 % of a core there (30 Nov), next to the lidar driver, RKO-LIO and RTAB-Map at 92-94 % busy,
+# and RKO-LIO's pose ran away. Low priority (nice 10) on those cores, below Nav2 and the search.
+_AUX_CPUS = os.environ.get('SLAM_AUX_CPUS', '').strip()
+AUX_PREFIX = f'taskset -c {_AUX_CPUS} nice -n 10' if _AUX_CPUS else None
 
 
 def default_run_dir():
@@ -68,6 +85,8 @@ def generate_launch_description():
         DeclareLaunchArgument('lio', default_value='true'),
         DeclareLaunchArgument('kiss', default_value='true'),
         DeclareLaunchArgument('record', default_value='true'),
+        DeclareLaunchArgument('record_raw', default_value='true',
+                              description='false = leave /unilidar/cloud and /unilidar/imu out of the bag'),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([SHARE, 'launch', 'robot.launch.py'])),
@@ -103,15 +122,26 @@ def generate_launch_description():
         ]),
 
         ExecuteProcess(
-            condition=IfCondition(LaunchConfiguration('record')),
+            condition=IfCondition(PythonExpression(["'", LaunchConfiguration('record'), "' == 'true' and '",
+                                                    LaunchConfiguration('record_raw'), "' == 'true'"])),
             cmd=['ros2', 'bag', 'record', '--include-hidden-topics',
                  '-o', PathJoinSubstitution([run_dir, 'bag']), *RECORD_TOPICS],
+            prefix=AUX_PREFIX,
+            output='screen',
+        ),
+        ExecuteProcess(
+            condition=IfCondition(PythonExpression(["'", LaunchConfiguration('record'), "' == 'true' and '",
+                                                    LaunchConfiguration('record_raw'), "' != 'true'"])),
+            cmd=['ros2', 'bag', 'record', '--include-hidden-topics',
+                 '-o', PathJoinSubstitution([run_dir, 'bag']), *LIGHT_TOPICS],
+            prefix=AUX_PREFIX,
             output='screen',
         ),
         # nav_goals.csv + trajectory.csv: plain-text summaries that survive an unclean shutdown
         Node(
             package='p3at_real', executable='run_logger.py', name='run_logger', output='screen',
             condition=IfCondition(LaunchConfiguration('record')),
+            prefix=AUX_PREFIX,
             parameters=[{'run_dir': run_dir}],
         ),
     ])

@@ -35,6 +35,9 @@ Obstacle alerts:
   - while driving: /scan points inside a corridor along the next `lookahead` m of the current plan
     (robot half-width + margin) = OBSTACLE, and CLEAR once it is gone. Uses /scan directly, so it
     does not depend on the costmaps. Nav2 recoveries = RECOVERING.
+  - while driving: Nav2 commanding motion (/cmd_vel_smoothed) but the collision monitor passing none
+    on (/cmd_vel_nav_safe) for `held_s` = OBSTACLE "held by the collision monitor". Catches things
+    beside the robot, off the plan, that the corridor check above does not look at (3 Dec).
   The collision monitor still does the actual stopping; this only reports (or cancels the goal with
   -p cancel_on_obstacle:=true).
 """
@@ -48,7 +51,7 @@ import time
 import numpy as np
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PointStamped, PoseStamped
+from geometry_msgs.msg import PointStamped, PoseStamped, Twist
 from nav2_msgs.action import ComputePathToPose, NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.action import ActionClient
@@ -92,6 +95,7 @@ class GotoPoint(Node):
         self.precheck = p('precheck', True).value
         self.cancel_on_obstacle = p('cancel_on_obstacle', False).value
         self.goal_tolerance = p('goal_tolerance', 0.25).value  # = xy_goal_tolerance in nav2_params.yaml
+        self.held_s = p('held_s', 1.5).value                 # Nav2 driving, nothing let through this long
 
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
@@ -103,6 +107,9 @@ class GotoPoint(Node):
         self.create_subscription(Path, '/plan', self.on_plan, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
         self.create_subscription(OccupancyGrid, '/global_costmap/costmap', self.on_costmap, 1)
+        self.create_subscription(Twist, '/cmd_vel_smoothed', lambda m: self.on_cmd(m, 'nav'), 10)
+        self.create_subscription(Twist, '/cmd_vel_nav_safe', lambda m: self.on_cmd(m, 'safe'), 10)
+        self.create_timer(0.5, self.check_held)
 
         self.lock = threading.RLock()
         self.seq = 0                 # bumped per request; stale callbacks compare against it
@@ -113,6 +120,8 @@ class GotoPoint(Node):
         self.recoveries = 0
         self.blocked_count = self.clear_count = 0
         self.obstacle = False
+        self.last_cmd = {'nav': 0.0, 'safe': 0.0}   # time.time() of the last non-zero command on each
+        self.held = False
         self.last_state = None
         self.done_event = threading.Event()
         self.origin = None           # (x, y, yaw) of the start frame in global_frame
@@ -410,6 +419,28 @@ class GotoPoint(Node):
             self._update_block(True, first)
         else:
             self._update_block(False, None)
+
+    def on_cmd(self, msg, which):
+        if abs(msg.linear.x) > 0.02 or abs(msg.angular.z) > 0.05:
+            self.last_cmd[which] = time.time()
+
+    def check_held(self):
+        """Nav2 wants to move but the collision monitor lets nothing through: say so (it does not)."""
+        with self.lock:
+            active = self.goal_handle is not None
+        now = time.time()
+        nav_on = now - self.last_cmd['nav'] < 0.5
+        held = active and nav_on and now - self.last_cmd['safe'] > self.held_s
+        if held and not self.held:
+            self.held = True
+            self.alert('OBSTACLE', 'held by the collision monitor: Nav2 is driving but nothing reaches the '
+                       'wheels - something is touching the robot\'s approach zone (Foxglove: '
+                       '/polygon_approach and /scan)')
+        elif self.held and not active:
+            self.held = False                    # goal over: warn again on the next one
+        elif self.held and not held and now - self.last_cmd['safe'] < 0.5:
+            self.held = False
+            self.alert('CLEAR', 'collision monitor is letting the robot move again')
 
     def _update_block(self, blocked, dist_ahead):
         if blocked:

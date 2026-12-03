@@ -1,0 +1,227 @@
+{
+  "configById": {
+    "3D!simple3d": {
+      "cameraState": {
+        "distance": 14,
+        "perspective": false,
+        "phi": 0.01,
+        "thetaOffset": 90,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.5,
+        "far": 5000
+      },
+      "followMode": "follow-position",
+      "followTf": "base_link",
+      "scene": {
+        "enableStats": false,
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.6
+        }
+      },
+      "transforms": {},
+      "topics": {
+        "/map": {
+          "visible": true,
+          "colorMode": "map",
+          "alpha": 0.7
+        },
+        "/global_costmap/costmap": {
+          "visible": false,
+          "colorMode": "costmap",
+          "alpha": 0.4
+        },
+        "/marco/belief/grid": {
+          "visible": true,
+          "colorMode": "custom",
+          "minColor": "#ff000000",
+          "maxColor": "#ff2020ff",
+          "unknownColor": "#00000000",
+          "invalidColor": "#00000000",
+          "alpha": 0.85
+        },
+        "/marco/belief/markers": {
+          "visible": true
+        },
+        "/marco/search/markers": {
+          "visible": true
+        },
+        "/marco/belief/estimate": {
+          "visible": true
+        },
+        "/marco/search/goal": {
+          "visible": true
+        },
+        "/plan": {
+          "visible": true,
+          "lineWidth": 0.05
+        },
+        "/scan": {
+          "visible": false,
+          "pointSize": 3,
+          "colorMode": "flat",
+          "flatColor": "#ffffff99"
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 20,
+          "divisions": 20,
+          "lineWidth": 1,
+          "color": "#248eff33",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ],
+          "order": 1
+        }
+      },
+      "publish": {
+        "type": "point",
+        "pointTopic": "/goto/goal",
+        "poseTopic": "/goal_pose",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26
+      },
+      "imageMode": {}
+    },
+    "Image!simplecam": {
+      "cameraTopic": "/marco/person/image/compressed",
+      "imageMode": {
+        "imageTopic": "/marco/person/image/compressed"
+      },
+      "enabledMarkerTopics": [],
+      "synchronize": false,
+      "transformMarkers": false
+    },
+    "DiagnosticStatusPanel!simplestate": {
+      "selectedHardwareId": "marco",
+      "selectedName": "marco_search: search",
+      "splitFraction": 0.45,
+      "topicToRender": "/diagnostics",
+      "numericPrecision": 2
+    },
+    "DiagnosticSummary!simplehealth": {
+      "minLevel": 0,
+      "pinnedIds": [],
+      "hardwareIdFilter": "marco",
+      "topicToRender": "/diagnostics",
+      "sortByLevel": false
+    },
+    "Log!simplelog": {
+      "searchTerms": [],
+      "minLogLevel": 2,
+      "topicToRender": "/rosout",
+      "nameFilter": {}
+    },
+    "Publish!simplestart": {
+      "topicName": "/marco/search/command",
+      "datatype": "std_msgs/msg/String",
+      "buttonText": "Start search",
+      "buttonTooltip": "start (or resume) the search",
+      "buttonColor": "#00a871",
+      "advancedView": false,
+      "value": "{\"data\": \"start\"}"
+    },
+    "Publish!simplestop": {
+      "topicName": "/marco/search/command",
+      "datatype": "std_msgs/msg/String",
+      "buttonText": "Stop",
+      "buttonTooltip": "stop the search and cancel the goal (not an e-stop)",
+      "buttonColor": "#d12d2d",
+      "advancedView": false,
+      "value": "{\"data\": \"stop\"}"
+    },
+    "Publish!simpleestop": {
+      "topicName": "/estop",
+      "datatype": "std_msgs/msg/Bool",
+      "buttonText": "E-STOP",
+      "buttonTooltip": "e-stop the robot (the search pauses)",
+      "buttonColor": "#ff0000",
+      "advancedView": false,
+      "value": "{\"data\": true}"
+    },
+    "Publish!simplerelease": {
+      "topicName": "/estop",
+      "datatype": "std_msgs/msg/Bool",
+      "buttonText": "Release e-stop",
+      "buttonTooltip": "release the e-stop, then press Start search to resume",
+      "buttonColor": "#777777",
+      "advancedView": false,
+      "value": "{\"data\": false}"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 58,
+    "first": "3D!simple3d",
+    "second": {
+      "direction": "column",
+      "splitPercentage": 34,
+      "first": "Image!simplecam",
+      "second": {
+        "direction": "column",
+        "splitPercentage": 45,
+        "first": {
+          "direction": "row",
+          "splitPercentage": 60,
+          "first": "DiagnosticStatusPanel!simplestate",
+          "second": "DiagnosticSummary!simplehealth"
+        },
+        "second": {
+          "direction": "column",
+          "splitPercentage": 80,
+          "first": "Log!simplelog",
+          "second": {
+            "direction": "row",
+            "splitPercentage": 25,
+            "first": "Publish!simplestart",
+            "second": {
+              "direction": "row",
+              "splitPercentage": 33,
+              "first": "Publish!simplestop",
+              "second": {
+                "direction": "row",
+                "splitPercentage": 50,
+                "first": "Publish!simpleestop",
+                "second": "Publish!simplerelease"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

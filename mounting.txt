@@ -1,0 +1,17 @@
+lidar (mounted upside down and above the wheel base and forward):
+    forward (wrt the p3at direction) = +20cm
+    from ground (bottom of wheels of p3at) = +110cm
+    right(wrt p3at centre) = 6cm
+
+camera:
+    from ground = +105cm
+    forward = 7.5cm
+    centred on left/right axis
+    
+
+microphone_array:
+    height from ground = +113cm
+    centred on forward/back
+    centered on the left/right axis
+ 
+ I believe jetson and output speaker mounting doesnt matter

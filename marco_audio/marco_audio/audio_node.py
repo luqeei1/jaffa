@@ -196,6 +196,7 @@ class AudioNode(Node):
         self.create_subscription(Bool, speaking_topic, self._on_speaking, 10)
         self.speaking = []            # [start_ns, end_ns or None] for each time Marco spoke
         self.published = self.muted = self.skipped = self.keywords_found = 0
+        self.recent_words = []        # (keyword, start ns) of the last words sent, to drop repeats
         self.stream = None
         self.warm_reported = False
         # The keyword spotter is loaded before the microphone is opened: loading its model takes
@@ -308,10 +309,15 @@ class AudioNode(Node):
 
     def _was_speaking(self, stamp_ns):
         """True if a sound that started at stamp_ns began while Marco was speaking (or just after)."""
+        return self._mute_end(stamp_ns) is not None
+
+    def _mute_end(self, stamp_ns):
+        """When the muting that covers stamp_ns ends (ns; inf while Marco is still speaking), or None
+        if stamp_ns is not muted."""
         for start, end in self.speaking:
             if start - 50_000_000 <= stamp_ns and (end is None or stamp_ns <= end + self.mute_hold_ns):
-                return True
-        return False
+                return math.inf if end is None else end + self.mute_hold_ns
+        return None
 
     # ---- audio in -----------------------------------------------------------------------------
     def _tick_live(self):
@@ -381,8 +387,14 @@ class AudioNode(Node):
             self.skipped += 1
             return
         if self.mute_while_speaking and self._was_speaking(stamp_ns):
-            self.muted += 1
-            self.get_logger().info(f"Sound at {ev['t']:.2f} s ignored: Marco was speaking.")
+            if self.spotter is None or self.spotter_failed:
+                self._mute(ev)
+                return
+            # The sound started while Marco spoke, but it may run on into an answer: the detector
+            # keeps a sound open until 0.35 s of quiet, so Marco's tail + a quick "Polo!" is one
+            # sound. Let the spotter hear it; only a word that starts after the muting is kept.
+            ev["muted"] = True
+            self.waiting.append((ev, stamp_ns, doubtful))
             return
         if self.spotter is None:
             self._send(ev, stamp_ns)                # no keyword spotter: send it straight away
@@ -406,16 +418,43 @@ class AudioNode(Node):
                 try:
                     answer = self.spotter.spot(ring.read(a, b).ravel(), (onset - a) / FS)
                     ev["keyword"], ev["keyword_conf"] = answer["keyword"], answer["conf"]
+                    ev["keyword_offset"] = float(answer.get("offset", 0.0))
                     ev["heard"] = answer["found"]
                 except Exception as e:              # never let the recogniser stop the directions
                     self.spotter_failed = True
                     self.get_logger().error(f"The keyword spotter failed and is now off: {e}")
+            # A word that starts well after the sound did (LATE_S < offset <= LATE_MAX_S): the
+            # message is stamped, and the direction measured, at the word itself.
+            offset = ev.get("keyword_offset", 0.0) if ev.get("keyword") else 0.0
+            late = offset > ks.LATE_S
+            word_ns = stamp_ns + int(max(offset, 0.0) * 1e9)
+            if ev.get("muted"):
+                mute_end = self._mute_end(stamp_ns)
+                if not ev.get("keyword") or mute_end is None or word_ns <= mute_end:
+                    self._mute(ev)                  # Marco's own voice (or a word said over it)
+                    continue
+                late = True                         # the word came after Marco: measure it there
+            if ev.get("keyword"):
+                # The same word can come twice: inside a sound that started before it, and as its
+                # own sound. Keep the first.
+                if any(w == ev["keyword"] and abs(word_ns - t) < 300_000_000 for w, t in self.recent_words):
+                    self.skipped += 1
+                    continue
+                self.recent_words = (self.recent_words + [(ev["keyword"], word_ns)])[-10:]
+            if late:
+                ev["sample"] = onset + int(round(max(offset, 0.0) * FS))
+                ev["late_word_s"] = offset
+                stamp_ns = word_ns
             if ev.get("keyword") and self.voice_post:
                 self._voice_direction(ev)
             if doubtful and not ev.get("keyword"):
                 self.skipped += 1                   # doubtful direction and not a game word: drop it
                 continue
             self._send(ev, stamp_ns)
+
+    def _mute(self, ev):
+        self.muted += 1
+        self.get_logger().info(f"Sound at {ev['t']:.2f} s ignored: Marco was speaking.")
 
     def _voice_direction(self, ev):
         """A game word: measure its direction again over the voice window and score it with the
@@ -465,6 +504,8 @@ class AudioNode(Node):
         if keyword:
             self.keywords_found += 1
             note += f"  keyword {keyword.upper()} ({ev['keyword_conf']:.2f})"
+            if ev.get("late_word_s") is not None:
+                note += f"  [word {ev['late_word_s']:.2f} s after the sound started: measured there]"
             if ev.get("first_look"):
                 az0, conf0 = ev["first_look"]
                 az0 = math.degrees(wrap_pi(math.radians(az0) + self.yaw_offset))

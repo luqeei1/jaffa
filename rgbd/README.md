@@ -63,13 +63,72 @@ python -m scripts.detect_live                         # person detection, live
 python -m scripts.detect_live --bag recordings\test.db3   # person detection on a recording
 python -m scripts.detect_live --model yolo26s.pt --conf 0.5 --imgsz 480   # other settings
 python -m scripts.detect_live --bag recordings\test.db3 --print           # also print 3D results
+python -m scripts.detect_live --device cuda --half    # GPU + FP16 (default device "auto" = GPU if available)
+python -m scripts.detect_live --trt --half            # Jetson: TensorRT FP16 engine (see "TensorRT" below)
+python -m scripts.detect_live --stream --depth        # no window: view in a browser at http://localhost:8080/
 
 python -m pytest tests -v                             # run the tests
 ```
 
 `detect_live` keys: `q` quit, `space` pause, `d` toggle depth view, `s` save `snapshots/det_<time>_color.png`, `_annotated.png`, `_depth.npy`.
 
+`--stream [PORT]` (default 8080) replaces the window with an MJPEG stream for when there is no display, e.g. over SSH. On Linux it switches on automatically when no display is found. Open the printed URL; VS Code Remote-SSH forwards the port automatically, otherwise use `ssh -L 8080:localhost:8080 <jetson>`. Keys don't apply in this mode: `--depth` starts with the depth view on, and Ctrl+C quits.
+
+On the Jetson, use the venv that has the Jetson (CUDA) build of PyTorch: `source .venv/bin/activate` first. The system Python has no pyrealsense2 or GPU torch.
+
+For a stationary camera, run from the repository root to print RGB-D belief-map estimates:
+
+```powershell
+python -m rgbd.scripts.detect_live --fusion-camera-to-map camera_to_map.npy
+```
+
+Supply a calibrated 4×4 NumPy matrix that maps optical coordinates (right, down, forward) to the fusion map (horizontal X/Y, metres). Use `--bag` for a recording made with that same fixed camera pose. The demo updates the belief with a measurement when the frame contains exactly one person with usable depth. Other frames run the prediction step only. The prototype grid spans X = 0–8 m and Y = 0–6 m.
+
+To replay a recording from a moving robot, run from the repository root:
+
+```powershell
+python -m rgbd.scripts.detect_live --bag run.db3 --fusion-camera-to-base camera_to_base.npy --fusion-poses poses.csv
+```
+
+`camera_to_base.npy` is the calibrated 4×4 camera optical-to-robot-base transform. The pose CSV has header `stamp_ms,x_m,y_m,yaw_rad` and increasing timestamps on the same clock as the recording's colour-frame timestamps. X and Y are map coordinates in metres, and yaw is in radians about map Z. The replay assumes a level robot on a flat floor. It interpolates between poses up to 250 ms apart by default (`--fusion-max-pose-gap-ms`), and uses prediction only when the capture time has no pose coverage. The viewer's `--print` flag shows the capture timestamps.
+
+For live motion, look up the camera optical-to-map transform from the robot's pose source (for example ROS TF) at image capture time. Pass it to `rgbd_position_observation(frame, camera_to_map)`, then pass that result as `visible` to `BeliefMapFilter.update_from_observations()` with the corresponding robot pose. The map peak is a search location. The navigation planner must choose a reachable goal using its own current robot pose.
+
 The `recordings` folder must exist before you record (`mkdir recordings`). pyrealsense2 2.59 only records to `.db3` (a `.bag` path is refused), so recordings use that extension.
+
+## TensorRT (Jetson)
+
+`--trt` runs the detector as a TensorRT engine instead of PyTorch. The first run builds
+`<model>_<imgsz>_<fp16|fp32>.engine` next to the weights (a few minutes), and later runs load it. `--half` picks
+FP16, which is what you want on the Jetson. An engine is fixed to its input size and precision, so `--imgsz`/`--half`
+are read back from the engine, and `--model` can also point at an `.engine` directly. Engines only run on the GPU
+model and TensorRT version they were built with, so they are not in git (`*.engine`). Rebuild after a JetPack or
+TensorRT upgrade by deleting the file, or with `python -m scripts.build_engine`, which builds and then times it.
+
+```bash
+python -m scripts.build_engine                  # optional: build yolo26n_640_fp16.engine now + benchmark
+python -m scripts.detect_live --trt --half
+python ../thermal_fusion/distance_compare.py --trt --half   # same flags for the RGB YOLO there
+```
+
+In code: `PersonDetector(DetectorConfig(tensorrt=True, half=True))`; `detector.backend` says which one is running.
+
+One-time setup on the Jetson (JetPack 6 ships TensorRT 10.3 in NVIDIA's apt repo, not in the base image):
+
+```bash
+sudo apt install python3-libnvinfer             # TensorRT runtime + ONNX parser + Python bindings
+# TensorRT always loads libnvdla_compiler.so, which apt does not pull in; match the installed L4T version
+sudo apt install nvidia-l4t-dla-compiler=$(dpkg-query -W -f='${Version}' nvidia-l4t-core)
+sudo ldconfig                                    # the package does not refresh the library cache itself
+# the venv has no system site-packages: link the bindings into it
+SP=.venv/lib/python3.10/site-packages
+ln -s /usr/lib/python3.10/dist-packages/tensorrt* $SP/
+pip install "onnx>=1.12,<2"                     # only needed to build engines
+```
+
+On the Orin (8 GB, 30 fps D435i), yolo26n at 640: PyTorch FP32 45 ms, PyTorch FP16 43 ms, TensorRT FP16 22 ms
+per `detect()` including pre/post-processing; the same people are found, with boxes within a few pixels. Building
+the engine took 9 minutes.
 
 ## Viewer controls
 

@@ -1,5 +1,7 @@
 # Downloaded automatically on first run
 *.pt
+# TensorRT engines: built for this device + TensorRT version
+*.engine
 # Local data
 snapshots/
 recordings/
