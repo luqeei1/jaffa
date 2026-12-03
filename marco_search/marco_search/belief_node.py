@@ -163,8 +163,12 @@ class BeliefNode(Node):
                                         min_confidence=self.polo_min_confidence)
         if observation is None:
             # audio_node sends every sound (claps, footsteps, motors): only a rejected Polo is news
-            log = self.get_logger().info if event.keyword == "polo" else self.get_logger().debug
-            log(f"Sound ignored ({what}, direction confidence {event.confidence:.2f}): not an accepted Polo")
+            # One call site per severity (rclpy raises ValueError if one line logs at two levels)
+            text = f"Sound ignored ({what}, direction confidence {event.confidence:.2f}): not an accepted Polo"
+            if event.keyword == "polo":
+                self.get_logger().info(text)
+            else:
+                self.get_logger().debug(text)
             return
         if self.polo_requires_sensing and not self.in_window(t):
             self.get_logger().info(f"Polo ignored: it came {self.now_s() - t:.1f} s ago, outside a sensing window")

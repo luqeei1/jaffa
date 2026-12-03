@@ -136,7 +136,13 @@ class SearchManager(Node):
         for kind, data in actions:
             if kind == "log":
                 text = data["text"]
-                (self.get_logger().warning if data["level"] == "warn" else self.get_logger().info)(text)
+                # One call site per severity: rclpy raises ValueError ("Logger severity cannot be
+                # changed between calls") when the same line logs at two levels, which killed this
+                # node at the first warning after an info line (30 Nov, "navigation blocked").
+                if data["level"] == "warn":
+                    self.get_logger().warning(text)
+                else:
+                    self.get_logger().info(text)
                 self.events_pub.publish(String(data=text))
             elif kind == "cancel_goal":
                 self.cancel_pub.publish(Empty())

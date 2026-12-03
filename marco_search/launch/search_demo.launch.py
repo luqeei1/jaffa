@@ -61,16 +61,16 @@ ARGS = [
      "marco_audio: dB above the room's background a sound needs to count (audio_node's own default is 20; "
      "lower = hears quieter Polos)"),
     ("any_sound", "false", "true = any sound with a direction counts as Polo (use when Vosk is not installed)"),
-    # Defaults = mounting.txt (2026-11-26), converted to base_link (robot centre at axle height,
-    # 0.11 m above the floor): 73 cm above the floor -> z 0.62.
-    ("mic_x", "-0.23", "mic board position from base_link, metres forward (mounting.txt: 23 cm back)"),
+    # Defaults = mounting.txt (2026-12-03), converted to base_link (robot centre at axle height,
+    # 0.11 m above the floor): mic 113 cm above the floor -> z 1.02, camera 105 cm -> z 0.94.
+    ("mic_x", "0.0", "mic board position from base_link, metres forward (mounting.txt: centred)"),
     ("mic_y", "0.0", "metres left"),
-    ("mic_z", "0.62", "metres up"),
+    ("mic_z", "1.02", "metres up"),
     ("mic_yaw_deg", "0.0", "direction the board's USB edge faces (0 = robot front, 90 = left). "
      "Check it: clap 2 m in front of the robot, mic_yaw_deg = minus the reported azimuth"),
-    ("cam_x", "0.265", "camera position from base_link, metres forward (mounting.txt: 26.5 cm)"),
-    ("cam_y", "-0.10", "metres left (mounting.txt: 10 cm right)"),
-    ("cam_z", "0.62", "metres up"),
+    ("cam_x", "0.075", "camera position from base_link, metres forward (mounting.txt: 7.5 cm)"),
+    ("cam_y", "0.0", "metres left (mounting.txt: centred)"),
+    ("cam_z", "0.94", "metres up"),
     ("cam_yaw_deg", "0.0", "camera heading relative to the robot front (90 = looking left)"),
     ("cam_pitch_deg", "0.0", "camera tilt, positive = looking down"),
     ("child_x", "3.5", "sim only: where the simulated child hides (map frame)"),
@@ -217,8 +217,16 @@ def _setup(context):
         if _have("foxglove_bridge") is None:
             notes.append("foxglove_bridge not installed: sudo apt install ros-humble-foxglove-bridge")
         else:
+            # Hide the lidar driver's raw high-rate topics from Foxglove. Its 3D panel subscribes to every
+            # TFMessage topic by itself, so it pulled /unilidar/tf (~1500 msgs/s, reliable) to the laptop
+            # over Wi-Fi; the bridge (low priority, busy cores) could not keep up and SLAM lost scans
+            # (30 Nov: RKO-LIO's runaways followed Foxglove connecting, the one run without it was clean).
+            # No panel uses these; /unilidar/cloud/deskewed and everything else stay visible.
             out.append(Node(package="foxglove_bridge", executable="foxglove_bridge", name="foxglove_bridge",
-                            output="screen", parameters=[{"port": int(_number(context, "foxglove_port"))}]))
+                            output="screen", parameters=[{
+                                "port": int(_number(context, "foxglove_port")),
+                                "topic_whitelist": ["^(?!/unilidar/(tf|imu|cloud)$).*$"],
+                            }]))
             notes.append(f"Foxglove: ws://<this machine>:{_text(context, 'foxglove_port')}, layout "
                          f"{os.path.join(share, 'foxglove', 'marco_search_layout.json')}")
 

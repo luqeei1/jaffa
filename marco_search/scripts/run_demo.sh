@@ -10,10 +10,10 @@
 #   marco_search/scripts/run_demo.sh -- any_sound:=true   extra search_demo.launch.py arguments after --
 #
 # Sensor mounts (metres / degrees from base_link = robot centre at axle height, 0.11 m above the floor;
-# x forward, y left, z up). Defaults are mounting.txt (2026-11-26). Override from the environment:
+# x forward, y left, z up). Defaults are mounting.txt (2026-12-03). Override from the environment:
 #   MIC_YAW_DEG=90 marco_search/scripts/run_demo.sh
 #
-# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events. Click a tab at the bottom
+# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 9 lidar (lidar_watch.py). Click a tab at the bottom
 # (the mouse is on) or press Ctrl-b then the number. Closing the terminal leaves everything running;
 # run this script again to get back in. Press q in the control window to stop everything.
 set -u
@@ -25,12 +25,13 @@ MARCO_WS=${MARCO_WS:-$HOME/marco_demo_ws}
 RUNS=${SLAM_RUNS_DIR:-$REPO/slam/runs}
 RUN_NAME=${RUN_NAME:-demo}
 
-# Lidar: 23 cm forward, 73 cm up, centred. It feeds SLAM and Nav2's obstacle band (6-46 cm above the
-# floor): p3at_real's default (0, 0, 0.30) would put every point 32 cm too low and hide low obstacles.
-LIDAR_X=${LIDAR_X:-0.23} LIDAR_Y=${LIDAR_Y:-0.0} LIDAR_Z=${LIDAR_Z:-0.62}
-CAM_X=${CAM_X:-0.265} CAM_Y=${CAM_Y:--0.10} CAM_Z=${CAM_Z:-0.62}
+# Lidar: 20 cm forward, 6 cm right, 110 cm up (z 0.99 from base_link), upside
+# down (roll pi: front still facing the robot's front). It feeds SLAM and Nav2's obstacle band (6-46 cm
+# above the floor): p3at_real's default (0, 0, 0.30, level) would put every point in the wrong place.
+LIDAR_X=${LIDAR_X:-0.20} LIDAR_Y=${LIDAR_Y:--0.06} LIDAR_Z=${LIDAR_Z:-0.99} LIDAR_ROLL=${LIDAR_ROLL:-3.14159}
+CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
-MIC_X=${MIC_X:--0.23} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-0.62} MIC_YAW_DEG=${MIC_YAW_DEG:-0}
+MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-0}
 YOLO_DEVICE=${YOLO_DEVICE:-0}
 # YOLO as a TensorRT FP16 engine (Orin: 22 ms per frame vs 45 ms for PyTorch). The engine is built
 # below, before anything starts, if it is missing (about 9 minutes, once; rebuild after a JetPack
@@ -187,7 +188,9 @@ start_slam() {  # start_slam: SLAM in window 1, wait for RKO-LIO, retry if it st
     local attempt tilt
     for attempt in 1 2 3; do
         START_TIME=$(date +%s)
-        window slam "taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z \
+        # SLAM_AUX_CPUS: the bag recorder, run_logger and teleop_receiver move to the other cores
+        # (odometry.launch.py / robot.launch.py): they only record or poll, and shared SLAM's cores.
+        window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL \
 record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false)"
         wait_for "$SLAM_TIMEOUT" "RKO-LIO initialised" slam_initialised || return 1
         tilt=$(start_tilt_deg)
@@ -350,6 +353,11 @@ else
     fi
     bold "1/3  SLAM (window 1).  KEEP THE ROBOT STILL until this says READY.  (q = stop)"
     start_slam || READY=0
+    # Lidar watcher (window 9, read-only): logs what the lidar driver is doing whenever its socket backs
+    # up, which started the 15:35 SLAM runaway on 30 Nov. Output: <run folder>/lidar_watch.log
+    tmux new-window -d -t "$SESSION:9" -n lidar \
+        bash -c "taskset -c $OTHER_CPUS python3 '$REPO/marco_search/scripts/lidar_watch.py' \
+'$(readlink -f "$RUNS/latest")/lidar_watch.log'; exec bash"
     [[ $READY -eq 1 ]] && { wait_for 60 "RTAB-Map publishing /map" map_published || READY=0; }
     if [[ $READY -eq 1 ]]; then
         sleep 10                                   # 10 s of standing still to judge SLAM by

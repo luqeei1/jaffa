@@ -7,7 +7,12 @@ Drive it from a second terminal: ros2 run p3at_real wasd_teleop.py (see docs/rea
   /estop (std_msgs/Bool)                                      ─┘
 
 Only cmd_vel_mux should publish /cmd_vel: anything publishing there directly bypasses the e-stop.
+
+SLAM_AUX_CPUS (environment, e.g. "3-5", set by marco_search/scripts/run_demo.sh): run teleop_receiver
+on these CPUs instead of the ones this launch was started on (SLAM's own cores in the demo).
 """
+import os
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, TimerAction
 from launch.conditions import IfCondition
@@ -16,6 +21,10 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
+    # teleop_receiver polls its UDP socket at 100 Hz (~17 % of a core on the Orin, 30 Nov): keep that
+    # off SLAM's cores. Normal priority, so manual driving still wins over Nav2 and the search demo.
+    aux_cpus = os.environ.get('SLAM_AUX_CPUS', '').strip()
+    teleop_prefix = f'taskset -c {aux_cpus}' if aux_cpus else None
     return LaunchDescription([
         DeclareLaunchArgument('port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('max_xspeed', default_value='0.5'),
@@ -58,6 +67,7 @@ def generate_launch_description():
         Node(
             package='p3at_real', executable='teleop_receiver.py', name='teleop_receiver',
             output='screen', condition=IfCondition(LaunchConfiguration('remote_teleop')),
+            prefix=teleop_prefix,
             parameters=[{
                 'port': LaunchConfiguration('teleop_port'),
                 'max_linear': LaunchConfiguration('max_xspeed'),

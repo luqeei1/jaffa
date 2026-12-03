@@ -62,9 +62,9 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
 
 1. **Sensor mounts.** They are given from `base_link`, the robot centre at axle height (0.11 m
    above the floor), in metres, with x forward, y left and z up. The defaults come from
-   `mounting.txt` (26 Nov): camera (0.265, -0.10, 0.62), microphone (-0.23, 0, 0.62) and, passed
-   to SLAM by `scripts/run_demo.sh`, lidar (0.23, 0, 0.62). The microphone's yaw is not measured:
-   clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`, and set
+   `mounting.txt` (3 Dec): camera (0.075, 0, 0.94), microphone (0, 0, 1.02)
+   and, passed to SLAM by `scripts/run_demo.sh`, lidar (0.20, -0.06, 0.99), upside down (roll pi).
+   The microphone's yaw is not measured: clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`, and set
    `mic_yaw_deg` to minus that angle in degrees. A wrong yaw sends the robot the wrong way.
 2. **Vosk.** For "Polo" to be recognised, Vosk and its model must be installed (marco_audio run
    sheet, section 10). Without it, launch with `any_sound:=true`, so that any sound with a
@@ -104,7 +104,7 @@ source ~/marco_ws/install/setup.bash    # marco_audio, marco_search
 ```bash
 # Terminal 1: robot, lidar, odometry, SLAM and the run bag. Keep the robot still until
 # RKO-LIO prints "Odometry map frame initialized".
-ros2 run p3at_real run_slam.sh demo lidar_x:=0.23 lidar_z:=0.62   # lidar mount from mounting.txt
+ros2 run p3at_real run_slam.sh demo lidar_x:=0.20 lidar_y:=-0.06 lidar_z:=0.99 lidar_roll:=3.14159   # lidar mount from mounting.txt
 
 # Terminal 2: Nav2, once RTAB-Map is running.
 ros2 launch p3at_real nav.launch.py
