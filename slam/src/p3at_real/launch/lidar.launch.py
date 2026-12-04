@@ -79,7 +79,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_upside_down', default_value='false',
                               description='true = L2 mounted dome-down (see the top of this file)'),
         # Scan packets per published cloud; each is ~5.6 ms of the L2's sweep (18 = 0.1 s, 54 = 0.3 s).
-        # 0.1 s clouds are too sparse for RKO-LIO / KISS-ICP: on a stationary robot both spun up to
+        # 0.1 s clouds are too sparse for RKO-LIO (and KISS-ICP, since removed): on a stationary robot both spun up to
         # ~10 deg/s (point-to-point ICP locks onto the L2's rotating scan pattern instead of the walls).
         # Offline on a still bag (2026-11-18), 115 s: 18 -> -382 deg, 54 -> -5..-11 deg, 90 -> ~1 deg.
         # Keep <= ~80: wait_for_data.py needs a cloud every 0.5 s.

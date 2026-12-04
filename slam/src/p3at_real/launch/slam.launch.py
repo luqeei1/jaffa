@@ -105,8 +105,6 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('run_dir', default_value=default_run_dir()),
-        DeclareLaunchArgument('kiss', default_value='false',
-                              description='also run KISS-ICP for comparison (more CPU)'),
         DeclareLaunchArgument('map_save_period', default_value='15',
                               description='seconds between 2D map saves to <run_dir>/map2d.pgm/.yaml'),
 

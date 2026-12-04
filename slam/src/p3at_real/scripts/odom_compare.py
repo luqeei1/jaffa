@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the odometries recorded in a run (LIO vs KISS-ICP vs wheels) and build their maps.
+"""Compare the odometries recorded in a run (RKO-LIO vs wheels) and build their maps.
 
 There is no ground truth on the real robot, so it reports what can be checked without one:
 path length, final pose, and the start-to-end gap. Drive a loop and stop where you started
@@ -30,7 +30,7 @@ from rclpy.serialization import deserialize_message  # noqa: E402
 from sensor_msgs.msg import PointCloud2  # noqa: E402
 from tf2_msgs.msg import TFMessage  # noqa: E402
 
-METHODS = {'lio': '/rko_lio/odom', 'kiss_icp': '/kiss/odometry', 'wheel': '/odom'}
+METHODS = {'lio': '/rko_lio/odom', 'wheel': '/odom'}
 CLOUD = '/unilidar/cloud'
 BASE = 'base_link'
 NP_TYPES = {2: 'u1', 4: '<u2', 5: '<i4', 6: '<u4', 7: '<f4', 8: '<f8'}

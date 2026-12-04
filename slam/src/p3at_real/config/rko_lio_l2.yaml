@@ -3,7 +3,7 @@
 # from the first messages, and after a reset it looked up "" forever (2026-11-04).
 /**:
   ros__parameters:
-    lidar_topic: /unilidar/cloud
+    lidar_topic: /unilidar/cloud   # odometry.launch.py overrides: /rko_lio/cloud_in (cloud_gate.py)
     imu_topic: /unilidar/imu
     lidar_frame: unilidar_lidar
     imu_frame: unilidar_imu

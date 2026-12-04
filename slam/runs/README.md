@@ -22,7 +22,7 @@ Runs from before November 2026 are in `~/hcr_runs/`.
 
 ### Bag topics
 - **Sensors:** `/unilidar/cloud` (~9 Hz, about 75 % of the bag), `/unilidar/imu` (~750 Hz)
-- **Odometry:** `/rko_lio/odom` (RKO-LIO), `/odom` (wheels), `/kiss/odometry` (only with `kiss:=true`), `/tf`, `/tf_static`
+- **Odometry:** `/rko_lio/odom` (RKO-LIO), `/odom` (wheels), `/tf`, `/tf_static` (runs before 4 Dec may also have `/kiss/odometry`, KISS-ICP, since removed)
 - **SLAM:** `/map` (~0.7 Hz)
 - **Nav2:**
   - `/global_costmap/costmap` (1 Hz) and `/local_costmap/costmap` (2 Hz)

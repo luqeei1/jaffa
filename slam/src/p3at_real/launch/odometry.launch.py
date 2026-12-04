@@ -1,11 +1,11 @@
-"""Teleoperated odometry run on the Jetson: robot + L2 lidar + LIO + KISS-ICP + bag.
+"""Teleoperated odometry run on the Jetson: robot + L2 lidar + RKO-LIO + bag.
 
 Nothing drives autonomously: the robot only moves on /cmd_vel from remote_teleop.py
-(laptop -> teleop_receiver). Three estimates of the same drive are produced:
+(laptop -> teleop_receiver). Two estimates of the same drive are produced:
   /rko_lio/odom   RKO-LIO, lidar + IMU   (owns the odom -> base_link TF)
-  /kiss/odometry  KISS-ICP, lidar only
   /odom           wheel odometry from p2os (its TF is switched off)
-The raw lidar + IMU go into the bag too, so any method can be re-run offline later.
+The raw lidar + IMU go into the bag too, so the odometry can be re-run offline later.
+KISS-ICP (lidar only) used to run next to RKO-LIO for comparison; removed 4 Dec, RKO-LIO only.
 
 Use scripts/run_odometry.sh, which makes the run folder and keeps the console log.
 """
@@ -20,12 +20,13 @@ from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 SHARE = FindPackageShare('p3at_real')
 RECORD_TOPICS = [
     '/unilidar/cloud', '/unilidar/imu',           # raw sensors, for offline re-runs
-    '/rko_lio/odom', '/kiss/odometry', '/odom',   # the three estimates
+    '/rko_lio/odom', '/odom',                     # the two estimates
     '/tf', '/tf_static', '/cmd_vel', '/battery_state', '/motor_stall',
     '/map',                                       # 2D map, when slam.launch.py runs
     '/cmd_vel_teleop', '/estop', '/cmd_vel_mux/active',  # cmd_vel_mux inputs + state
@@ -83,7 +84,8 @@ def generate_launch_description():
         # robot:=false = lidar + odometry only (no p2os / teleop), e.g. carrying the lidar by hand
         DeclareLaunchArgument('robot', default_value='true'),
         DeclareLaunchArgument('lio', default_value='true'),
-        DeclareLaunchArgument('kiss', default_value='true'),
+        DeclareLaunchArgument('lio_stack', default_value='2',
+                              description='lidar clouds stacked per RKO-LIO input (cloud_gate.py); 1 = off'),
         DeclareLaunchArgument('record', default_value='true'),
         DeclareLaunchArgument('record_raw', default_value='true',
                               description='false = leave /unilidar/cloud and /unilidar/imu out of the bag'),
@@ -99,6 +101,12 @@ def generate_launch_description():
 
         wait_for_lidar,
         start_when_ready(wait_for_lidar, what='odometry', actions=[
+            # RKO-LIO's lidar input: held back until 3 s of steady IMU (it estimates gravity + gyro bias
+            # once, from the IMU before its first cloud), then the last lio_stack clouds stacked
+            # (one cloud is too thin for its scan matching: still robot ran off 60-84 deg). cloud_gate.py.
+            Node(package='p3at_real', executable='cloud_gate.py', name='cloud_gate', output='screen',
+                 condition=IfCondition(LaunchConfiguration('lio')),
+                 parameters=[{'stack': ParameterValue(LaunchConfiguration('lio_stack'), value_type=int)}]),
             Node(
                 package='rko_lio', executable='online_node', name='rko_lio', output='screen',
                 condition=IfCondition(LaunchConfiguration('lio')),
@@ -106,17 +114,8 @@ def generate_launch_description():
                 parameters=[
                     PathJoinSubstitution([SHARE, 'config', 'rko_lio_l2.yaml']),
                     # trajectory + config written to <run_dir>/rko_lio_run_<n>/ on shutdown
-                    {'dump_results': True, 'results_dir': run_dir, 'run_name': 'rko_lio_run'},
-                ],
-            ),
-            Node(
-                package='kiss_icp', executable='kiss_icp_node', name='kiss_icp_node', output='screen',
-                condition=IfCondition(LaunchConfiguration('kiss')),
-                remappings=[('pointcloud_topic', '/unilidar/cloud')],
-                parameters=[
-                    {'base_frame': 'base_link', 'lidar_odom_frame': 'odom_kiss',
-                     'publish_odom_tf': False, 'publish_debug_clouds': False},
-                    PathJoinSubstitution([SHARE, 'config', 'kiss_icp_l2.yaml']),
+                    {'dump_results': True, 'results_dir': run_dir, 'run_name': 'rko_lio_run',
+                     'lidar_topic': '/rko_lio/cloud_in'},   # through cloud_gate.py
                 ],
             ),
         ]),

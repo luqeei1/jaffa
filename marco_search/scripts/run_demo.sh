@@ -13,7 +13,7 @@
 # x forward, y left, z up). Defaults are mounting.txt (2026-12-03). Override from the environment:
 #   MIC_YAW_DEG=90 marco_search/scripts/run_demo.sh
 #
-# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 9 lidar (lidar_watch.py). Click a tab at the bottom
+# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 8 res (resource_logger.py), 9 lidar (lidar_watch.py). Click a tab at the bottom
 # (the mouse is on) or press Ctrl-b then the number. Closing the terminal leaves everything running;
 # run this script again to get back in. Press q in the control window to stop everything.
 set -u
@@ -52,6 +52,10 @@ YOLO_TRT=${YOLO_TRT:-1}
 #    for them). trajectory.csv, the map and every other topic are still recorded. RECORD_RAW=1 = all.
 #  - Nav2 and the search demo run at a lower priority (nice), so SLAM's inputs come first.
 RECORD_RAW=${RECORD_RAW:-0}
+# Lidar clouds stacked per RKO-LIO input (p3at_real cloud_gate.py, 4 Dec): one ~0.25 s cloud was too thin
+# for its scan matching in a roomier room (still robot "turned" 60-84 deg in 10 s); 2 stacked held ~1-2 deg
+# offline. LIO_STACK=1 = off (the old behaviour), 3 = more points but more smear while driving.
+LIO_STACK=${LIO_STACK:-2}
 NAV_NICE=${NAV_NICE:-5} SEARCH_NICE=${SEARCH_NICE:-10}
 # CPU isolation (27 Nov): SLAM alone was steady (+-0.1 m for 3 min, no scan gaps), but with Nav2, the
 # search demo and Foxglove on the same 6 cores (load 22-30) RKO-LIO fell behind (76 scan gaps in 4 min)
@@ -196,22 +200,64 @@ start_tilt_deg() {  # how far from level RKO-LIO thinks the robot started (degre
         awk '{ printf "%.0f", sqrt($6 * $6 + $7 * $7) * 57.2958 }'
 }
 MAX_START_TILT_DEG=${MAX_START_TILT_DEG:-11}   # the floor is level: more than this = a bad IMU start
+# RKO-LIO's gyro bias is estimated once at start and kept: a still L2 measures ~0.005 rad/s. 0.086 made
+# a standing robot "turn" 120 deg and "drive" 2 m in 40 s (3 Dec).
+MAX_GYRO_BIAS=${MAX_GYRO_BIAS:-0.05}           # rad/s (a gated start that held still: 0.033)
+STILL_SETTLE_S=${STILL_SETTLE_S:-5}           # RKO-LIO settles up to ~4 deg / 0.14 m in its first s
+STILL_CHECK_S=${STILL_CHECK_S:-10}             # then s of watching the still robot before READY
+MAX_STILL_DRIFT_M=${MAX_STILL_DRIFT_M:-0.10} MAX_STILL_TURN_DEG=${MAX_STILL_TURN_DEG:-3}
+start_gyro_bias() {  # RKO-LIO's gyro bias estimate (rad/s, norm), from its init line
+    grep -o "gyro bias: .*" "$RUNS/latest/console.log" | tail -1 |
+        awk '{ printf "%.3f", sqrt($3 * $3 + $4 * $4 + $5 * $5) }'
+}
+slam_still() {  # 0 if RKO-LIO's position stayed put while the robot stood still; prints the drift
+    python3 - "$RUNS/latest/trajectory.csv" "$MAX_STILL_DRIFT_M" "$MAX_STILL_TURN_DEG" "$STILL_CHECK_S" <<'PY'
+import math, sys
+rows = []
+try:
+    for line in open(sys.argv[1]):
+        f = line.strip().split(",")
+        try:
+            rows.append((float(f[4]), float(f[5]), float(f[6])))   # lio x, y, yaw
+        except (ValueError, IndexError):
+            pass
+except OSError:
+    pass
+rows = rows[-int(float(sys.argv[4]) * 5):]                       # the last STILL_CHECK_S (5 Hz log)
+if len(rows) < 10:
+    print("no RKO-LIO positions logged yet"); sys.exit(0)        # nothing to judge: do not block
+x0, y0, a0 = rows[0]
+moved = max(math.hypot(x - x0, y - y0) for x, y, _ in rows)
+turned = max(abs(math.degrees(math.atan2(math.sin(a - a0), math.cos(a - a0)))) for _, _, a in rows)
+print(f"{moved:.2f} m, {turned:.1f} deg over {len(rows)} positions")
+sys.exit(0 if moved <= float(sys.argv[2]) and turned <= float(sys.argv[3]) else 1)
+PY
+}
 start_slam() {  # start_slam: SLAM in window 1, wait for RKO-LIO, retry if it started tilted
-    local attempt tilt
+    local attempt tilt gyro drift
     for attempt in 1 2 3; do
         START_TIME=$(date +%s)
         # SLAM_AUX_CPUS: the bag recorder, run_logger and teleop_receiver move to the other cores
         # (odometry.launch.py / robot.launch.py): they only record or poll, and shared SLAM's cores.
         window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL lidar_pitch:=$LIDAR_PITCH lidar_upside_down:=$LIDAR_UPSIDE_DOWN \
-record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false)"
+lio_stack:=$LIO_STACK record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false)"
         wait_for "$SLAM_TIMEOUT" "RKO-LIO initialised" slam_initialised || return 1
         tilt=$(start_tilt_deg)
+        gyro=$(start_gyro_bias)
         if slam_init_failed; then
             bad "RKO-LIO could not initialise (no IMU data at its first scan). Restarting SLAM ($attempt/3)"
-        elif [[ -n $tilt && $tilt -le $MAX_START_TILT_DEG ]]; then
-            ok "SLAM started level (${tilt} deg)"; return 0
+        elif [[ -z $tilt || $tilt -gt $MAX_START_TILT_DEG ]]; then
+            bad "SLAM started ${tilt:-?} deg from level (bad IMU data at start): the map would be tilted. Restarting SLAM ($attempt/3)"
+        elif [[ -z $gyro ]] || awk -v g="$gyro" -v m="$MAX_GYRO_BIAS" 'BEGIN { exit !(g > m) }'; then
+            bad "SLAM's gyro bias is ${gyro:-?} rad/s (a still L2 is ~0.005): it would drift as if turning. Restarting SLAM ($attempt/3)"
         else
-            bad "SLAM started ${tilt:-?} deg from level (few IMU samples at start): the map would be tilted. Restarting SLAM ($attempt/3)"
+            ok "SLAM started level (${tilt} deg, gyro bias ${gyro} rad/s)"
+            printf '  ..  keep the robot still: checking SLAM does not drift (%s s)\n' "$((STILL_SETTLE_S + STILL_CHECK_S))"
+            sleep "$((STILL_SETTLE_S + STILL_CHECK_S))"
+            if drift=$(slam_still); then
+                ok "SLAM holds still ($drift)"; return 0
+            fi
+            bad "SLAM drifted on a still robot ($drift; limit ${MAX_STILL_DRIFT_M} m, ${MAX_STILL_TURN_DEG} deg). Restarting SLAM ($attempt/3)"
         fi
         tmux kill-window -t "$SESSION:slam" 2>/dev/null
         ros2 run p3at_real stop_all.sh > /dev/null 2>&1
@@ -370,6 +416,12 @@ else
     else
         ok "UDP receive buffers ${rmem} bytes"
     fi
+    # Resource logger (window 8, read-only): CPU per core and per process, RAM, GPU, temperatures, power,
+    # network into <run folder>/resources.csv + processes.csv every 5 s. Summary after the run:
+    #   python3 marco_search/scripts/resource_logger.py summary
+    tmux new-window -d -t "$SESSION:8" -n res \
+        bash -c "taskset -c $OTHER_CPUS nice -n 15 python3 '$REPO/marco_search/scripts/resource_logger.py' \
+log '$RUNS/latest' --since $(date +%s); exec bash"
     bold "1/3  SLAM (window 1).  KEEP THE ROBOT STILL until this says READY.  (q = stop)"
     start_slam || READY=0
     # Lidar watcher (window 9, read-only): logs what the lidar driver is doing whenever its socket backs
@@ -432,6 +484,7 @@ while true; do
                    cmd stop 2>/dev/null
                    ros2 run p3at_real stop_all.sh
                    [[ $SIM -eq 0 ]] && echo "Run folder (bag, map, logs): $(readlink -f "$RUNS/latest")"
+                   [[ $SIM -eq 0 ]] && echo "CPU / memory breakdown: python3 $REPO/marco_search/scripts/resource_logger.py summary"
                    read -rp "Enter to close" _
                    tmux kill-session -t "$SESSION"
                    exit 0

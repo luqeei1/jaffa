@@ -16,7 +16,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import Imu, PointCloud2
 from tf2_ros import Buffer, TransformListener
 
-ODOMETRY = {'/odom': 'wheel odometry', '/kiss/odometry': 'KISS-ICP', '/rko_lio/odom': 'RKO-LIO'}
+ODOMETRY = {'/odom': 'wheel odometry', '/rko_lio/odom': 'RKO-LIO'}
 
 
 class Check(Node):

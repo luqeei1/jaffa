@@ -3,7 +3,7 @@
 #
 #   ros2 run p3at_real run_odometry.sh [name] [launch args...]
 #   (run_slam.sh does the same with slam.launch.py)
-#   e.g. ros2 run p3at_real run_odometry.sh corridor lidar_z:=0.35 kiss:=false
+#   e.g. ros2 run p3at_real run_odometry.sh corridor lidar_z:=0.35
 #
 # Makes slam/runs/<date>_<time>_<name>/ (also linked as slam/runs/latest) holding:
 #   bag/              raw lidar + IMU, odometries, TF, cmd_vel, Nav2 costmaps + goals, battery
