@@ -14,6 +14,10 @@ What is added here:
     the people it kept seeing, as a mixture of Gaussians (like the camera). The radar sees
     every person, child or not, so its floor is higher than the camera's (it counts less).
     "Nobody on the radar" reuses camera_miss_likelihood with the radar's field of view.
+  * window_evidence: what one sensing stop of a camera-like sensor (RealSense YOLO or the OAK
+    Thermal, whose people are placed with the RealSense depth) adds up to. A thermal person is
+    applied with camera_likelihood at a higher floor (it counts less: when both cameras see the
+    same person the two are not independent), "nobody warm in view" with camera_miss_likelihood.
   * summarise: peak, how concentrated the belief is around it, entropy, for the planner and
     for display.
 """
@@ -109,6 +113,28 @@ def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_r
     likelihood = np.ones(sf.XX.shape)
     likelihood[inside] = 1.0 - p_detect
     return likelihood
+
+
+def window_evidence(frames):
+    """What the frames one camera-like sensor sent during a sensing stop add up to.
+
+    frames: dicts with "people" (detections_to_map output: positioned people in the map) and
+    "seen" (how many detections passed the confidence threshold, with a position or not).
+    Returns (kind, frame):
+      ("people", best)    the frame whose people have the highest summed confidence
+      ("miss", last)      nobody in any frame: "nobody here" inside the last frame's view
+      ("unplaced", None)  someone was seen but never with a position (no depth for the box):
+                          neither a person to place nor evidence that nobody is there
+      ("none", None)      no frames at all
+    """
+    if not frames:
+        return "none", None
+    with_people = [f for f in frames if f["people"]]
+    if with_people:
+        return "people", max(with_people, key=lambda f: sum(c for _, _, c in f["people"]))
+    if any(f.get("seen", 0) for f in frames):
+        return "unplaced", None
+    return "miss", frames[-1]
 
 
 def radar_targets_to_map(points, radar_to_map, min_range=0.3, max_range=6.0):

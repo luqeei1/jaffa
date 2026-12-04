@@ -6,6 +6,9 @@ In:
   /marco/person/detections   marco_search_msgs/PersonDetections   people in the camera (person_node)
   /radar/targets             geometry_msgs/PoseArray        LD2450 radar targets in radar_link
                              (radar_publisher), empty when it sees nobody
+  /marco/thermal/detections  marco_search_msgs/PersonDetections   people in the OAK Thermal, placed
+                             with the RealSense depth, in the colour optical frame (thermal_node;
+                             only with thermal_enabled)
   /marco/search/sensing      std_msgs/Bool (latched)        true while the robot stops to sense
   /marco/belief/reset        std_msgs/Empty                 back to a uniform belief
   TF map <- mic_array_link / camera optical frame / radar_link, at each measurement's time (SLAM provides
@@ -34,6 +37,12 @@ When evidence is applied (each observation once):
                  mixture of Gaussians, radar_floor), or, if it saw nobody, "nobody here" inside
                  its field of view (radar_miss_p_detect). Radar never ends the search: FOUND
                  stays camera-only (search_manager).
+  thermal        like the camera: frames seen during a sensing window are kept; when it closes ONE
+                 update is made: the best frame with placed people (mixture of Gaussians, at
+                 thermal_floor: counts less than the RealSense, as both often see the same person),
+                 or, if nobody warm was seen, "nobody here" inside the thermal view
+                 (thermal_miss_p_detect). Boxes without depth (only a direction) make no update.
+                 Thermal never ends the search either.
 """
 import array
 import json
@@ -105,6 +114,14 @@ class BeliefNode(Node):
         self.radar_apply_misses = p("radar_apply_misses", True)
         self.radar_miss_p_detect = p("radar_miss_p_detect", 0.3)
         self.radar_min_frames = p("radar_min_frames", 5)
+        self.thermal_enabled = p("thermal_enabled", False)     # launch sets this from thermal:=
+        self.thermal_topic = p("thermal_topic", "/marco/thermal/detections")
+        self.thermal_min_confidence = p("thermal_min_confidence", 0.35)
+        self.thermal_floor = p("thermal_floor", 0.2)
+        self.thermal_apply_misses = p("thermal_apply_misses", True)
+        self.thermal_miss_p_detect = p("thermal_miss_p_detect", 0.3)
+        self.thermal_miss_max_range = p("thermal_miss_max_range_m", 3.5)
+        self.thermal_min_frames = p("thermal_min_frames", 3)
         self.summary_radius = p("summary_radius_m", 0.75)
         self.viz_ratio_max = p("viz_ratio_max", 20.0)
         self.bearing_length = p("bearing_marker_length_m", 6.0)
@@ -116,7 +133,9 @@ class BeliefNode(Node):
         self.windows = []                 # [[open_s, close_s or None]] sensing windows
         self.frames = []                  # camera frames buffered during the open window
         self.radar_frames = []            # radar frames buffered during the open window
+        self.thermal_frames = []          # thermal frames buffered during the open window
         self.last_radar = None
+        self.last_thermal = None
         self.last_camera_update = -math.inf
         self.last_audio = None            # for markers / summary
         self.last_camera = None
@@ -135,6 +154,8 @@ class BeliefNode(Node):
         self.create_subscription(PersonDetections, "/marco/person/detections", self.on_frame, 10)
         if self.radar_enabled:
             self.create_subscription(PoseArray, self.radar_topic, self.on_radar, 20)
+        if self.thermal_enabled:
+            self.create_subscription(PersonDetections, self.thermal_topic, self.on_thermal, 10)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
         self.create_subscription(Empty, "/marco/belief/reset", self.on_reset, 10)
         self.create_timer(5.0, lambda: self.publish("republish", [], full=False))   # keeps plots alive
@@ -168,7 +189,8 @@ class BeliefNode(Node):
         self.updates = 0
         self.frames.clear()
         self.radar_frames.clear()
-        self.last_audio = self.last_camera = self.last_radar = None
+        self.thermal_frames.clear()
+        self.last_audio = self.last_camera = self.last_radar = self.last_thermal = None
         self.get_logger().info("Belief reset to uniform")
         self.publish("reset", [])
 
@@ -180,6 +202,7 @@ class BeliefNode(Node):
                 self.windows = self.windows[-20:]
                 self.frames.clear()
                 self.radar_frames.clear()
+                self.thermal_frames.clear()
             return
         if self.windows and self.windows[-1][1] is None:
             self.windows[-1][1] = now
@@ -257,6 +280,55 @@ class BeliefNode(Node):
         self.radar_frames.append({"targets": targets, "radar_xy": (x, y), "heading": heading, "tf": note})
         self.radar_frames = self.radar_frames[-600:]
 
+    def on_thermal(self, msg):
+        if not (self.windows and self.windows[-1][1] is None):
+            return                        # thermal_node only sends while sensing anyway (run_when)
+        stamp = Time.from_msg(msg.header.stamp)
+        matrix, note = lookup_matrix(self.tf, self.map_frame, msg.header.frame_id, stamp)
+        if matrix is None:
+            self.get_logger().warning(f"Thermal frame ignored: no TF {self.map_frame} <- {msg.header.frame_id}: {note}",
+                                      throttle_duration_sec=5.0)
+            return
+        detections = [Detection(d) for d in msg.detections]
+        people = core.detections_to_map(detections, matrix, self.thermal_min_confidence)
+        seen = sum(1 for d in detections if np.isfinite(d.confidence) and d.confidence >= self.thermal_min_confidence)
+        self.thermal_frames.append({"people": people, "seen": seen, "camera_xy": (matrix[0, 3], matrix[1, 3]),
+                                    "heading": core.optical_heading(matrix), "h_fov": float(msg.h_fov), "tf": note})
+        self.thermal_frames = self.thermal_frames[-200:]
+
+    def close_thermal_window(self):
+        frames, self.thermal_frames = self.thermal_frames, []
+        if not self.thermal_enabled:
+            return
+        if len(frames) < self.thermal_min_frames:
+            self.get_logger().info(f"Thermal: only {len(frames)} frames in this stop (is thermal_node running?): "
+                                   "no thermal update")
+            return
+        kind, frame = core.window_evidence(frames)
+        if kind == "unplaced":
+            self.last_thermal = None
+            self.get_logger().info(f"Thermal: someone warm seen in {len(frames)} frames but never with depth "
+                                   "(too far, or no RealSense depth): no thermal update")
+            return
+        if kind == "people":
+            likelihood = core.camera_likelihood(frame["people"], floor=self.thermal_floor)
+            self.last_thermal = {"people": [[float(xy[0]), float(xy[1]), c] for xy, _, c in frame["people"]],
+                                 "camera_xy": list(frame["camera_xy"]), "heading": frame["heading"],
+                                 "h_fov": frame["h_fov"], "frames": len(frames), "miss": False}
+            text = ", ".join(f"({xy[0]:.2f}, {xy[1]:.2f}) conf {c:.2f}" for xy, _, c in frame["people"])
+            self.get_logger().info(f"THERMAL: {len(frame['people'])} person(s) at {text} "
+                                   f"[{len(frames)} frames, TF {frame['tf']}]")
+            self.apply("sense_closed", ["thermal"], visual=likelihood)
+        elif self.thermal_apply_misses:
+            miss = core.camera_miss_likelihood(frame["camera_xy"], frame["heading"], frame["h_fov"],
+                                               self.thermal_miss_p_detect, self.miss_min_range,
+                                               self.thermal_miss_max_range)
+            self.last_thermal = {"people": [], "camera_xy": list(frame["camera_xy"]), "heading": frame["heading"],
+                                 "h_fov": frame["h_fov"], "frames": len(frames), "miss": True}
+            self.get_logger().info(f"Thermal: nobody warm in {len(frames)} frames: lowering the belief inside "
+                                   f"its view (p_detect {self.thermal_miss_p_detect})")
+            self.apply("sense_closed", ["thermal_miss"], visual=miss)
+
     def close_radar_window(self):
         frames, self.radar_frames = self.radar_frames, []
         if not self.radar_enabled:
@@ -285,6 +357,7 @@ class BeliefNode(Node):
 
     def close_window(self):
         self.close_radar_window()
+        self.close_thermal_window()
         frames, self.frames = self.frames, []
         with_people = [f for f in frames if f["people"]]
         if with_people:
@@ -376,6 +449,7 @@ class BeliefNode(Node):
                 "mic_xy": [round(v, 2) for v in self.last_audio["mic_xy"]], "tf": self.last_audio["tf"]},
             "last_camera": self.last_camera,
             "last_radar": self.last_radar,
+            "last_thermal": self.last_thermal,
         }
         self.summary_pub.publish(String(data=json.dumps(summary)))
         self.marker_pub.publish(self.markers(prob.header, s))
@@ -440,6 +514,18 @@ class BeliefNode(Node):
             for x, y, fraction in r["people"]:
                 person = marker("radar_people", Marker.SPHERE, (1.0, 0.5, 0.0, 0.9), (0.3, 0.3, 0.3))
                 person.pose.position.x, person.pose.position.y, person.pose.position.z = x, y, 0.15
+        if self.last_thermal is not None:
+            t = self.last_thermal
+            tx, ty = t["camera_xy"]
+            fov = marker("thermal_view", Marker.LINE_STRIP, (1.0, 0.2, 1.0, 0.5) if t["miss"] else (1.0, 0.2, 1.0, 0.9),
+                         (0.03, 0, 0))
+            r = self.thermal_miss_max_range
+            fov.points = [Point(x=tx, y=ty, z=0.15)] + [
+                Point(x=tx + r * math.cos(t["heading"] + a), y=ty + r * math.sin(t["heading"] + a), z=0.15)
+                for a in np.linspace(-t["h_fov"] / 2, t["h_fov"] / 2, 9)] + [Point(x=tx, y=ty, z=0.15)]
+            for x, y, conf in t["people"]:
+                person = marker("thermal_people", Marker.CYLINDER, (1.0, 0.2, 1.0, 0.7), (0.25, 0.25, 1.4))
+                person.pose.position.x, person.pose.position.y, person.pose.position.z = x, y, 0.7
         return out
 
 

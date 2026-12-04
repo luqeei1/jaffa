@@ -19,6 +19,9 @@ flowchart LR
     person -->|"/marco/person/detections"| belief
     radar(["LD2450 radar<br/>(USB)"]) --> rpub["radar_publisher"]
     rpub -->|"/radar/targets"| belief
+    therm(["OAK Thermal<br/>(USB Ethernet)"]) --> tnode["thermal_node<br/>(thermal:=true)"]
+    person -.->|"/marco/person/depth"| tnode
+    tnode -->|"/marco/thermal/detections"| belief
     slam["SLAM: RTAB-Map + RKO-LIO<br/>TF map → base_link"] -.->|TF at each<br/>measurement's time| belief
     belief -->|"/marco/belief/probability"| manager["search_manager<br/>state machine + planner"]
     manager -->|"/marco/speech/say"| speech["speech_node"]
@@ -55,6 +58,14 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
   sighting (about 20x). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
   keeps 70 %: a child keeping still may not show up. The radar never ends the search: `FOUND`
   is still the camera's.
+- **Thermal (OAK Thermal, with `thermal:=true`).** Handled like the camera: when the stop ends, the
+  thermal frame with the most confident placed people is applied as one update, with a floor of 0.2
+  (one thermal person counts about 5x). It counts less than the RealSense because both often see
+  the same person, and the two are not independent. When the RealSense saw two people and only one
+  is warm, the thermal update moves the belief to the warm one. If nothing warm was seen, the
+  belief inside the thermal view (0.5 to 3.5 m) keeps 70 %. A box without RealSense depth (a
+  person beyond the depth range) only has a direction: it makes no update, neither a person nor a
+  miss. Thermal never ends the search either.
 
 The planner reads the whole belief map, not just its peak:
 
@@ -159,7 +170,7 @@ now also stops the marco_search and marco_audio nodes.
 
 | Panel | Shows |
 |---|---|
-| 3D | The SLAM `/map`, the belief heat map in red, the Polo bearing and its ±1σ lines in blue, people the camera saw in green, the camera's view (yellow = nobody seen), the belief peak and its label, the goal and the Nav2 plan, and a phase label above the robot. Clicking a point publishes it on `/goto/goal`, which is a manual goal |
+| 3D | The SLAM `/map`, the belief heat map in red, the Polo bearing and its ±1σ lines in blue, people the camera saw in green, the camera's view (yellow = nobody seen), thermal people and view in magenta, radar people and view in orange, the belief peak and its label, the goal and the Nav2 plan, and a phase label above the robot. Clicking a point publishes it on `/goto/goal`, which is a manual goal |
 | Image | The camera frame with YOLO boxes while sensing (green = has depth, orange = no depth) |
 | Diagnostics tab | One row each for the search state (why it is doing what it does), the belief map (what it believes, and from which evidence), and the health of each input, each marked OK, WARN or ERROR |
 | State Transitions | A timeline of the search phase, sensing, Marco speaking and who drives (`cmd_vel_mux`) |
@@ -218,8 +229,73 @@ ros2 launch marco_search search_demo.launch.py thermal:=true      # needs camera
 `thermal_node` runs on the rgbd venv's Python like `person_node` (it needs `depthai` and
 `depthai-nodes`). The OAK Thermal is a network camera on the USB Ethernet adapter, at link-local
 169.254.1.222. Like `person_node`, it only publishes while the robot senses
-(`run_when:=sensing`). **The belief map does not use these detections yet:** `belief_node` only
-reads `/marco/person/detections`.
+(`run_when:=sensing`). With `thermal:=true` the launch also sets `belief_node.thermal_enabled`, so
+the thermal people go into the belief map (see "Evidence is applied once per stop" above), and
+`search_manager` shows a `thermal_node` health row.
+
+The first connect often logs `Thermal detector stopped: ... X_LINK_DEVICE_NOT_FOUND. Retrying in 3 s`:
+the OAK reboots into the uploaded pipeline and is not back yet. It is fine once `OAK Thermal ready`
+follows. If the error keeps repeating, close anything else using the camera (`distance_compare.py`)
+and power-cycle it.
+
+## Bench test: thermal or radar into the belief map (no SLAM, no driving)
+
+Checks that a sensor's people reach the belief map, with the robot standing still and no search
+loop. You open and close sensing stops by hand.
+
+1. Start the sensors and the belief map (radar is on by default; `radar:=false` without it):
+
+   ```bash
+   ros2 launch marco_search search_demo.launch.py thermal:=true audio:=false goto:=false
+   ```
+
+2. Without SLAM there is no `map` frame, and belief_node drops every detection
+   (`no TF map <- ...`). Stand in for SLAM with a fixed one. Stop it before starting SLAM:
+
+   ```bash
+   ros2 run tf2_ros static_transform_publisher --frame-id map --child-frame-id base_link
+   ```
+
+3. Check the wiring: `ros2 topic info /marco/thermal/detections -v` should list `thermal_node` as
+   publisher and `belief_node` as subscriber (the same for `/radar/targets` and `radar_publisher`).
+
+4. Stand 1 to 3 m in front of the robot and make one sensing stop (from the repo root):
+
+   ```bash
+   python3 marco_search/scripts/set_sensing.py true; sleep 3; python3 marco_search/scripts/set_sensing.py false
+   ```
+
+   belief_node logs one line per sensor when the stop closes:
+
+   | Line | Meaning |
+   |---|---|
+   | `THERMAL: 1 person(s) at (x, y) ...`, `RADAR: 1 person(s) ...` | Applied: a person |
+   | `Thermal: nobody warm ...`, `Radar: nobody in N frames ...` | Applied: "nobody here" in its view |
+   | `Thermal: someone warm seen ... but never with depth` | No RealSense distance (too far, or person_node not sending depth): no update |
+   | `Thermal: only N frames`, `Radar: only N frames` | The sensor's node sent (almost) nothing during the stop |
+   | nothing about thermal | belief_node was started without `thermal_enabled` (launch without `thermal:=true`) |
+
+   `ros2 topic echo /marco/belief/summary --once` shows it too: `last_sensors_used` and
+   `last_thermal` / `last_radar`. Reset the map with
+   `ros2 topic pub --once /marco/belief/reset std_msgs/msg/Empty "{}"`.
+
+5. Look at it in Foxglove from a laptop over SSH: forward port 8765 (VS Code: Ports tab, Forward a
+   Port), open `https://app.foxglove.dev/?ds=foxglove-websocket&ds.url=ws://localhost:8765` (the
+   browser refuses `ws://<jetson-ip>` from the https page; the Foxglove desktop app does not), add a
+   3D panel in frame `map` with `/marco/belief/grid`, `/marco/belief/markers` and `/radar/targets`.
+   Markers: camera people green, thermal people and view magenta, radar people and view orange,
+   the peak a red cylinder. One thermal or radar sighting is only ~5x uniform: make a few stops.
+
+**No `/radar/targets` messages** (the topic exists, `ros2 topic hz` shows nothing): radar_publisher
+publishes only fresh frames and logs nothing while none arrive, so a silent radar looks like this.
+Usually the LD2450 is not powered: it needs its own 5 V supply, with that supply's GND joined to the
+USB-UART adapter's GND and the sensor's TX on the adapter's RX. Stop radar_publisher (it holds the
+port) and check the sensor alone, or watch it live in a browser (forward port 8050), from the repo root:
+
+```bash
+python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0          # PASS = frames arrive
+python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-VIP_FTU7BYWY-if00-port0 --web    # http://localhost:8050
+```
 
 ## Topics
 
@@ -270,6 +346,8 @@ to need changing:
 | `belief_node.accept_unclassified` | false | Launch argument `any_sound:=true` |
 | `belief_node.radar_floor` | 0.2 | How much one radar person counts (lower = more) |
 | `belief_node.radar_miss_p_detect` | 0.3 | How strongly "nobody on the radar" counts |
+| `belief_node.thermal_floor` | 0.2 | How much one thermal person counts (lower = more) |
+| `belief_node.thermal_miss_p_detect` | 0.3 | How strongly "nothing warm in view" counts |
 | launch `radar`, `radar_x/y/z`, `radar_yaw_deg`, `radar_flip_x` | true, mounting.txt, 0, false | No radar (`RADAR=0` for `run_demo.sh`), a moved or upside-down sensor |
 
 ## Tests
@@ -285,10 +363,10 @@ depth (thermal_core, with the real calibration). They need no ROS nodes.
 
 ## Not done yet
 
-- **Thermal is not in the belief map yet.** `thermal_node` publishes thermal people with RealSense
-  distances, but `belief_node` does not subscribe to `/marco/thermal/detections`. Sid's
-  `fuse_position_observations` (RGB-D and thermal gating) is ready for it: both topics are in the
-  colour optical frame, so a thermal person can be paired with a camera person directly.
+- **Thermal and RealSense people are not paired.** Each is applied as its own update, the thermal
+  one at a higher floor so the same person seen by both is not counted twice in full. Sid's
+  `fuse_position_observations` (gating) could pair them first, as both are in the colour optical
+  frame. Thermal is untested in a full search on the robot.
 - **"Nobody seen" ignores walls.** The camera-miss evidence does not ray-trace, so a child hidden
   behind furniture is only made less likely, never ruled out.
 - **Mount offsets and timings are untested on the robot.** The Polo bearing's TF timing, the

@@ -47,6 +47,14 @@ belief_node:
     radar_apply_misses: true        # nobody on the radar -> less likely inside its view
     radar_miss_p_detect: 0.3        # kept low: a child keeping still may not show up on the radar
     radar_min_frames: 5             # fewer frames in a stop = radar not running, no update
+    thermal_enabled: false          # launch sets this from thermal:= (thermal_node started)
+    thermal_topic: /marco/thermal/detections
+    thermal_min_confidence: 0.35    # thermal_node's own conf; lower boxes are ignored here too
+    thermal_floor: 0.2              # one thermal person counts ~5x: often the same person as the camera's
+    thermal_apply_misses: true      # nothing warm seen -> less likely inside the thermal view
+    thermal_miss_p_detect: 0.3      # kept low: the RealSense miss already covers most of the same view
+    thermal_miss_max_range_m: 3.5   # thermal distances come from the RealSense depth: same trusted range
+    thermal_min_frames: 3           # fewer frames in a stop = thermal_node not running, no update
     summary_radius_m: 0.75
     viz_ratio_max: 20.0             # /marco/belief/grid: 100 = 20x the uniform probability
 

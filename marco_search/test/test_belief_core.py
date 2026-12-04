@@ -179,3 +179,45 @@ def test_radar_miss_lowers_belief_inside_its_view_only():
     assert miss[_cell(1.0, 1.5)] == pytest.approx(0.7)      # 56 deg off axis: inside +-60
     assert miss[_cell(-2.0, 0.0)] == pytest.approx(1.0)     # behind
     assert miss[_cell(0.5, 2.0)] == pytest.approx(1.0)      # 76 deg off axis: outside
+
+
+# ---- thermal (OAK Thermal, placed with the RealSense depth) ---------------------------------------
+def _person(x, y, conf=0.9):
+    return SimpleNamespace(type="POSITION", confidence=conf, position=np.array([x, y, 0.0]),
+                           covariance=np.eye(3) * 0.04)
+
+
+def test_window_evidence_picks_people_miss_or_nothing():
+    assert core.window_evidence([]) == ("none", None)
+    empty = [{"people": [], "seen": 0, "id": k} for k in range(3)]
+    kind, frame = core.window_evidence(empty)
+    assert kind == "miss" and frame["id"] == 2                       # "nobody" in the last view
+    weak = {"people": core.detections_to_map([_person(2.0, 0.0, 0.5)], np.eye(4)), "seen": 1}
+    strong = {"people": core.detections_to_map([_person(2.0, 0.0, 0.9)], np.eye(4)), "seen": 1}
+    assert core.window_evidence(empty + [weak, strong, weak]) == ("people", strong)
+
+
+def test_window_evidence_box_without_depth_is_neither_a_person_nor_a_miss():
+    frames = [{"people": [], "seen": 0}, {"people": [], "seen": 1}]   # one box, BEARING only
+    assert core.window_evidence(frames) == ("unplaced", None)
+
+
+def test_thermal_counts_less_than_the_camera_but_picks_the_warm_person():
+    camera = core.camera_likelihood(core.detections_to_map([_person(2.0, 2.0), _person(2.0, -2.0)], np.eye(4)),
+                                    floor=0.05)
+    thermal = core.camera_likelihood(core.detections_to_map([_person(2.0, -2.0)], np.eye(4)), floor=0.2)
+    assert thermal[_cell(-2.0, -2.0)] == pytest.approx(0.2)
+    assert thermal.max() / thermal.min() < camera.max() / camera.min()
+    fusion = sf.BeliefMapFilter(diffusion_amount=0.0)
+    fusion.update(visual=camera)                 # two people: a poster / reflection and the child
+    fusion.update(visual=thermal)                # only one of them is warm
+    s = core.summarise(fusion.belief)
+    assert np.hypot(s["peak_xy"][0] - 2.0, s["peak_xy"][1] + 2.0) < 0.15
+
+
+def test_thermal_miss_with_the_thermal_view():
+    h_fov = math.radians(85)
+    miss = core.camera_miss_likelihood((0.0, 0.0), 0.0, h_fov, p_detect=0.3, min_range=0.5, max_range=3.5)
+    assert miss[_cell(2.0, 0.0)] == pytest.approx(0.7)
+    assert miss[_cell(1.0, 1.5)] == pytest.approx(1.0)      # 56 deg off axis: outside +-42.5
+    assert miss[_cell(4.5, 0.0)] == pytest.approx(1.0)      # beyond the depth range

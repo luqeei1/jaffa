@@ -68,6 +68,7 @@ class SearchManager(Node):
         self.map_frame = p("map_frame", "map")
         self.base_frame = p("base_frame", "base_link")
         self.autostart = p("autostart", False)
+        self.thermal_expected = p("thermal_expected", False)   # launch: thermal_node was started
         self.use_costmap = p("use_costmap", True)
         self.accept_unclassified = p("accept_unclassified", False)   # any_sound:=true: any sound = Polo
         self.search_cfg = declare_dataclass(self, "search", SearchConfig)
@@ -265,6 +266,7 @@ class SearchManager(Node):
             "audio_node": self.count_publishers("/marco/audio/sound_event") > 0,
             "person_node": self.count_publishers("/marco/person/detections") > 0,
             "radar_publisher": self.count_publishers("/radar/targets") > 0,
+            "thermal_node": self.count_publishers("/marco/thermal/detections") > 0,
             "nav2_costmap_age_s": age("costmap"),
             "camera_frame_age_s": age("camera"),
             "belief_age_s": age("belief"),
@@ -315,6 +317,7 @@ class SearchManager(Node):
             out.status.append(status("belief", WARN, "no belief map yet"))
         else:
             audio, camera, radar = b.get("last_audio"), b.get("last_camera"), b.get("last_radar")
+            thermal = b.get("last_thermal")
             out.status.append(status(
                 "belief", OK, f"peak {b['peak_xy']} = {b['peak_ratio']:.1f}x uniform, "
                               f"{b['mass_near_peak']:.0%} of belief near it", [
@@ -328,7 +331,10 @@ class SearchManager(Node):
                       f"{len(camera['people'])} person(s): {[p[:2] for p in camera['people']]}")),
                     ("last radar", "-" if radar is None else
                      (f"nobody in {radar['frames']} frames" if radar.get("miss") else
-                      f"{len(radar['people'])} person(s): {[p[:2] for p in radar['people']]}"))]))
+                      f"{len(radar['people'])} person(s): {[p[:2] for p in radar['people']]}")),
+                    ("last thermal", "-" if thermal is None else
+                     (f"nobody warm in {thermal['frames']} frames" if thermal.get("miss") else
+                      f"{len(thermal['people'])} person(s): {[p[:2] for p in thermal['people']]}"))]))
         h = snap["health"]
 
         def health(name, ok, good, bad, level=ERROR):
@@ -348,6 +354,9 @@ class SearchManager(Node):
                "not running: no camera evidence and no 'found'", WARN)
         health("radar_publisher", h["radar_publisher"], "running",
                "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
+        if self.thermal_expected or h["thermal_node"]:
+            health("thermal_node", h["thermal_node"], "running",
+                   "not running: no thermal evidence (is the OAK Thermal on enx00e04c681191?)", WARN)
         health("cmd_vel_mux", h["cmd_vel_mux_seen"], "seen", "no /cmd_vel_mux/active: is robot.launch.py up?", WARN)
         self.diag_pub.publish(out)
 

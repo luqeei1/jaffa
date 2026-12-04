@@ -16,10 +16,12 @@ What this file starts:
   camera:=true   person_node (RealSense + YOLO, or a simulated person with sim:=true)
   camera_tf:=true  static TF base_link -> camera_link -> camera_color_optical_frame
   thermal:=true  thermal_node (OAK Thermal YOLO, distances from person_node's RealSense depth),
-                 publishing /marco/thermal/detections in the colour camera frame. Needs camera:=true
+                 publishing /marco/thermal/detections in the colour camera frame, fused into the
+                 belief map. Needs camera:=true
   radar:=true    radar_publisher (LD2450 on USB, /radar/targets) and static TF base_link -> radar_link
                  (radar_x, radar_y, radar_z, radar_yaw_deg). With sim:=true, sim_world fakes the radar
   belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections + radar targets
+                 (+ thermal people with thermal:=true)
   search_manager the stop / call Marco / sense / plan / drive loop
   goto:=true     p3at_real goto_point.py --listen: turns /goto/goal into Nav2 goals
   foxglove:=true foxglove_bridge on ws://<robot>:8765 (if installed); open
@@ -218,6 +220,7 @@ def _setup(context):
             notes.append(f"person_node runs on {python}")
         out.append(Node(package="marco_search", executable="person_node", name="person_node",
                         output="screen", parameters=[params, person], prefix=python))
+    thermal = False                                    # thermal_node started: belief_node uses it
     if _flag(context, "thermal"):
         if sim:
             notes.append("thermal:=true ignored with sim:=true (no simulated thermal camera)")
@@ -226,16 +229,20 @@ def _setup(context):
                          "thermal_node not started")
         else:
             python = _camera_python(context, sim)      # the rgbd venv also has depthai
-            notes.append("thermal_node: OAK Thermal -> /marco/thermal/detections (depth from person_node)")
+            thermal = True
+            notes.append("thermal_node: OAK Thermal -> /marco/thermal/detections (depth from person_node) "
+                         "-> belief map")
             out.append(Node(package="marco_search", executable="thermal_node", name="thermal_node",
                             output="screen", parameters=[params, {"run_when": _text(context, "run_when")}],
                             prefix=python))
     out.append(Node(package="marco_search", executable="belief_node", name="belief_node",
                     output="screen", parameters=[params, {"accept_unclassified": _flag(context, "any_sound"),
-                                                         "radar_enabled": radar}]))
+                                                         "radar_enabled": radar,
+                                                         "thermal_enabled": thermal}]))
     out.append(Node(package="marco_search", executable="search_manager", name="search_manager",
                     output="screen", parameters=[params, {"autostart": _flag(context, "autostart"),
-                                                          "accept_unclassified": _flag(context, "any_sound")}]))
+                                                          "accept_unclassified": _flag(context, "any_sound"),
+                                                          "thermal_expected": thermal}]))
 
     # ---- navigation interface -----------------------------------------------------------------
     if not sim and _flag(context, "goto"):
