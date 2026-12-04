@@ -3,11 +3,11 @@ description: Pose of the OAK Thermal relative to the RealSense COLOUR camera + t
   forward, y left, z up, m) from the colour lens to the thermal lens; rotation roll/pitch/yaw
   in degrees (ROS convention, +pitch = nose down, +yaw = turned left).
 x_forward_m: -0.06
-y_left_m: 0.155
-z_up_m: -0.03
-roll_deg: -0.25
-pitch_deg: 0.0
-yaw_deg: -3.25
+y_left_m: 0.15
+z_up_m: -0.28
+roll_deg: 0.0
+pitch_deg: 11.5
+yaw_deg: -0.25
 fx: 183.81954956054688
 fy: 183.6588897705078
 cx: 130.5231475830078
@@ -24,5 +24,6 @@ dist:
 - 0.7195112109184265
 - 0.0
 - 0.0
-source: 2026-11-24 tuned by eye in align_view.py (live, current mounting); lens =
-  OAK Thermal factory calibration
+source: 2026-12-04 translation measured by hand (28 cm down, 15 cm left, 6 cm behind
+  the colour lens); roll/pitch/yaw fitted to 6 align_view snapshots (standing person
+  1.1-2.5 m); lens = OAK Thermal factory calibration
