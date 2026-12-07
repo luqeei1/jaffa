@@ -14,3 +14,9 @@ marco_audio/recordings/live_*/audio_f32_6ch.raw
 # Run logs (bags, maps, CSVs): kept on the robot, not in git
 /slam/runs/*
 !/slam/runs/README.md
+
+# Local envs / deps for face detection + expo app
+/marco_face_detection/face_env/
+/marco_face_detection/face_detection_venv/
+node_modules/
+.expo/
