@@ -10,7 +10,12 @@ In:
                              with the RealSense depth, in the colour optical frame (thermal_node;
                              only with thermal_enabled)
   /marco/search/sensing      std_msgs/Bool (latched)        true while the robot stops to sense
-  /marco/belief/reset        std_msgs/Empty                 back to a uniform belief
+  /marco/belief/reset        std_msgs/Empty                 back to a uniform belief (and forgets the
+                             not_here spots)
+  /marco/belief/not_here     geometry_msgs/PointStamped (map), from search_manager: the person
+                             standing here failed the face check. The belief within not_here_radius_m
+                             keeps only not_here_keep of its weight, and for not_here_forget_s camera,
+                             thermal and radar people within that radius are left out (they are that person).
   TF map <- mic_array_link / camera optical frame / radar_link, at each measurement's time (SLAM provides
   map -> odom -> base_link; the launch files provide the sensor mounts).
 
@@ -52,7 +57,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, PoseArray, PoseWithCovarianceStamped
+from geometry_msgs.msg import Point, PointStamped, PoseArray, PoseWithCovarianceStamped
 from nav_msgs.msg import MapMetaData, OccupancyGrid
 from rclpy.node import Node
 from rclpy.time import Time
@@ -122,6 +127,9 @@ class BeliefNode(Node):
         self.thermal_miss_p_detect = p("thermal_miss_p_detect", 0.3)
         self.thermal_miss_max_range = p("thermal_miss_max_range_m", 3.5)
         self.thermal_min_frames = p("thermal_min_frames", 3)
+        self.not_here_radius = p("not_here_radius_m", 1.0)
+        self.not_here_keep = p("not_here_keep", 0.05)
+        self.not_here_forget_s = p("not_here_forget_s", 60.0)    # 0 = until the next reset
         self.summary_radius = p("summary_radius_m", 0.75)
         self.viz_ratio_max = p("viz_ratio_max", 20.0)
         self.bearing_length = p("bearing_marker_length_m", 6.0)
@@ -140,6 +148,7 @@ class BeliefNode(Node):
         self.last_audio = None            # for markers / summary
         self.last_camera = None
         self.last_used = []
+        self.not_here = []                # (x, y, when) of people ruled out by a face check (this round)
 
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
@@ -158,6 +167,7 @@ class BeliefNode(Node):
             self.create_subscription(PersonDetections, self.thermal_topic, self.on_thermal, 10)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
         self.create_subscription(Empty, "/marco/belief/reset", self.on_reset, 10)
+        self.create_subscription(PointStamped, "/marco/belief/not_here", self.on_not_here, 10)
         self.create_timer(5.0, lambda: self.publish("republish", [], full=False))   # keeps plots alive
 
         height, width = core.grid_shape()
@@ -191,8 +201,28 @@ class BeliefNode(Node):
         self.radar_frames.clear()
         self.thermal_frames.clear()
         self.last_audio = self.last_camera = self.last_radar = self.last_thermal = None
+        self.not_here = []
         self.get_logger().info("Belief reset to uniform")
         self.publish("reset", [])
+
+    def on_not_here(self, msg):
+        if msg.header.frame_id and msg.header.frame_id != self.map_frame:
+            self.get_logger().warning(f"not_here ignored: frame {msg.header.frame_id}, expected {self.map_frame}")
+            return
+        xy = (float(msg.point.x), float(msg.point.y))
+        self.not_here.append((xy[0], xy[1], self.now_s()))
+        self.get_logger().info(f"NOT HERE: the person at ({xy[0]:.2f}, {xy[1]:.2f}) failed the face check: "
+                               f"belief within {self.not_here_radius} m x {self.not_here_keep}, and people seen "
+                               f"there are left out for {self.not_here_forget_s:g} s")
+        self.apply("not_here", ["not_here"],
+                   visual=core.not_here_likelihood(xy, self.not_here_radius, self.not_here_keep))
+
+    def ruled_out(self):
+        now, keep = self.now_s(), self.not_here_forget_s
+        return [(x, y) for x, y, t in self.not_here if keep <= 0 or now - t < keep]
+
+    def without_ruled_out(self, people):
+        return core.drop_near(people, self.ruled_out(), self.not_here_radius)
 
     def on_sensing(self, msg):
         now = self.now_s()
@@ -252,8 +282,8 @@ class BeliefNode(Node):
             self.get_logger().warning(f"Camera frame ignored: no TF {self.map_frame} <- {msg.header.frame_id}: {note}",
                                       throttle_duration_sec=5.0)
             return
-        people = core.detections_to_map([Detection(d) for d in msg.detections], matrix,
-                                        self.camera_min_confidence)
+        people = self.without_ruled_out(core.detections_to_map([Detection(d) for d in msg.detections], matrix,
+                                                               self.camera_min_confidence))
         frame = {"t": t, "people": people, "camera_xy": (matrix[0, 3], matrix[1, 3]),
                  "heading": core.optical_heading(matrix), "h_fov": float(msg.h_fov), "tf": note}
         open_window = self.windows and self.windows[-1][1] is None
@@ -290,7 +320,7 @@ class BeliefNode(Node):
                                       throttle_duration_sec=5.0)
             return
         detections = [Detection(d) for d in msg.detections]
-        people = core.detections_to_map(detections, matrix, self.thermal_min_confidence)
+        people = self.without_ruled_out(core.detections_to_map(detections, matrix, self.thermal_min_confidence))
         seen = sum(1 for d in detections if np.isfinite(d.confidence) and d.confidence >= self.thermal_min_confidence)
         self.thermal_frames.append({"people": people, "seen": seen, "camera_xy": (matrix[0, 3], matrix[1, 3]),
                                     "heading": core.optical_heading(matrix), "h_fov": float(msg.h_fov), "tf": note})
@@ -337,8 +367,8 @@ class BeliefNode(Node):
             self.get_logger().info(f"Radar: only {len(frames)} frames in this stop (is radar_publisher running?): "
                                    "no radar update")
             return
-        tracks = core.radar_tracks([f["targets"] for f in frames], self.radar_cluster_radius,
-                                   self.radar_min_fraction)
+        tracks = self.without_ruled_out(core.radar_tracks([f["targets"] for f in frames], self.radar_cluster_radius,
+                                                          self.radar_min_fraction))
         last = frames[-1]
         self.last_radar = {"people": [[float(xy[0]), float(xy[1]), round(fr, 2)] for xy, fr in tracks],
                            "radar_xy": list(last["radar_xy"]), "heading": last["heading"],
@@ -442,6 +472,7 @@ class BeliefNode(Node):
             "peak_xy": [round(v, 2) for v in s["peak_xy"]], "peak_ratio": round(s["peak_ratio"], 2),
             "mass_near_peak": round(s["mass_near_peak"], 3), "entropy_ratio": round(s["entropy_ratio"], 3),
             "sensing": bool(self.windows and self.windows[-1][1] is None),
+            "not_here": [[round(x, 2), round(y, 2)] for x, y in self.ruled_out()],
             "last_audio": None if self.last_audio is None else {
                 "bearing_map_deg": round(math.degrees(self.last_audio["bearing_map_rad"]), 1),
                 "std_deg": round(math.degrees(self.last_audio["std_rad"]), 1),

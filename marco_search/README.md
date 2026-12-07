@@ -41,8 +41,38 @@ flowchart LR
 | `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
 | `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass | at most 10 s |
 
-The cycle then repeats. A person close in front of the camera gives `FOUND`, in any phase. An
-e-stop gives `PAUSED`.
+The cycle then repeats. A person close in front of the camera gives `VERIFY/face` (the face check
+below), and a matching face gives `FOUND`. An e-stop gives `PAUSED`.
+
+## Face check before "found you"
+
+With `face:=true` (the default), a close person is not found straight away. The robot stays still
+and `face_node` compares their face with the reference photo. The phone app uploads that photo to
+`marco_face_detection/api.py`, which saves it as `marco_face_detection/reference.jpg`.
+
+| Result | What happens |
+|---|---|
+| A check matches (face distance ≤ 0.50) | `FOUND`, Marco says "found you" |
+| 15 checks without a match (a check with no face in view counts too) | Not the child. Back to `SENSE/settle`. That person is not checked again for 60 s (within 1 m of where they stood), and the belief map is told "not here": its belief there drops to 5 % and camera, radar and thermal people there are left out for those 60 s |
+| `face_node` does not answer within 8 s | `FOUND` anyway, logged as "WITHOUT a face check" (`search.face_unavailable_found`) |
+
+`face_node` runs on `marco_face_detection/face_env`'s Python (it has DeepFace). It uses
+`person_node`'s colour frames (`/marco/person/color`), so the RealSense is not opened twice. Each
+check takes about 0.2 s on the Orin and runs at most twice a second (`face_node.rate_hz`), so 15
+checks take at least 7.5 s. The reference photo is read again whenever the file changes: upload a
+new one between rounds, no restart needed. The method is `face_detection.py`'s (SFace embeddings,
+OpenCV face detector, cosine distance). The reference's embedding is worked out once instead of on
+every check.
+
+Before a round, start the photo upload server (the phone must be on the same Wi-Fi as the Jetson):
+
+```bash
+cd $REPO/marco_face_detection && face_env/bin/uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+`face:=false` (`FACE=0 run_demo.sh`) finds any close person, as before. In Foxglove: the
+Diagnostics row "marco_search: face check" and the image topic `/marco/face/image/compressed`
+(faces boxed with their distance, green = match). `ros2 topic echo /marco/face/result` shows every check.
 
 Evidence is applied once per stop, so the same measurement is never multiplied in twice:
 
@@ -302,7 +332,7 @@ python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-V
 | Topic | Type | From | Meaning |
 |---|---|---|---|
 | `/marco/search/command` | String | operator | start, stop, pause, reset |
-| `/marco/search/phase` | String, latched | search_manager | IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update, MOVE, FOUND, PAUSED |
+| `/marco/search/phase` | String, latched | search_manager | IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update, MOVE, VERIFY/face, FOUND, PAUSED |
 | `/marco/search/state` | String JSON, latched | search_manager | phase, reason, cycle, goal, last plan, health |
 | `/marco/search/events` | String | search_manager | decision log |
 | `/marco/search/sensing` | Bool, latched | search_manager | true while stopped to sense |
@@ -316,6 +346,11 @@ python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-V
 | `/marco/belief/summary` | String JSON | belief_node | numbers and what the last update used |
 | `/marco/belief/markers` | MarkerArray | belief_node | bearing, people, camera view, peak |
 | `/marco/belief/reset` | Empty | anyone | uniform belief |
+| `/marco/belief/not_here` | PointStamped | search_manager | the person here failed the face check |
+| `/marco/face/active` | Bool, latched | search_manager | true while a face check runs |
+| `/marco/face/result` | String JSON | face_node | one per check: faces, match, distance, threshold |
+| `/marco/face/image/compressed` | CompressedImage | face_node | the checked frame with faces and distances |
+| `/marco/person/color` | Image bgr8 | person_node | raw colour frames, only during a face check, for face_node |
 | `/marco/person/detections` | marco_search_msgs/PersonDetections | person_node | people in one frame, in the camera optical frame |
 | `/marco/person/image/compressed` | CompressedImage | person_node | annotated frame |
 | `/marco/person/depth` (+ `/camera_info`) | Image 16UC1 (mm), CameraInfo | person_node | depth aligned to colour, downsampled; only while subscribed (thermal_node) |
@@ -337,6 +372,9 @@ to need changing:
 | `search.listen_s` | 3.7 | Children who answer slowly |
 | `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
+| `search.face_attempts` | 15 | Face checks before giving up on a person |
+| `search.reject_forget_s` | 60.0 | How long a person whose face failed is left alone |
+| `face_node.threshold` | 0.50 | Face match strictness (higher = easier match; DeepFace's own SFace value is 0.593). Launch `face_threshold:=0.55` |
 | `planner.standoff_m` | 1.0 | How close Marco drives to the believed position |
 | `person_node.imgsz` / `device` | 640 / `"0"` | YOLO speed (`cpu` without a GPU) |
 | `person_node.tensorrt` / `half` | true / true | TensorRT FP16 engine on the GPU, about 2x faster; falls back to PyTorch (launch `yolo_trt:=false` to turn it off) |
@@ -356,10 +394,12 @@ to need changing:
 cd $REPO/marco_search && python3 -m pytest -q test
 ```
 
-These 48 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
+These 67 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
 mixtures, the camera-miss evidence, all planner modes, free-space goal fixing, the state
 machine's timing, failure handling, found and e-stop, the radar's tracks, weight and misses, and the thermal distances from RealSense
-depth (thermal_core, with the real calibration). They need no ROS nodes.
+depth (thermal_core, with the real calibration), and the face check (VERIFY: match, give up after
+15 checks, people ruled out and forgotten again, face_node silent; face distances; the belief's
+"not here"). They need no ROS nodes.
 
 ## Not done yet
 

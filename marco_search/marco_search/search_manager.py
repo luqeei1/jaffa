@@ -3,7 +3,9 @@
 
 Every cycle: stop, call "Marco", look and listen, let the belief map update, pick a goal from the
 belief map, drive towards it for at most move_period_s (10 s in search_demo.yaml), repeat, until the camera sees a
-person close in front: "found you".
+person close in front: "found you". With search.face_check, that person's face is first compared
+with the reference photo (face_node, state VERIFY): a match is "found you"; no match in
+search.face_attempts checks and the search goes on, ignoring that person for the rest of the round.
 
 Talks to:
   navigation  /goto/goal (geometry_msgs/PointStamped, map frame) and /goto/cancel (Empty), read by
@@ -16,11 +18,14 @@ Talks to:
   camera      /marco/person/detections (found check; the radar never triggers found)
   ears        /marco/audio/sound_event: a Polo ends the calling; none (or an unclear one) = call again
   safety      /cmd_vel_mux/active (estop -> PAUSED)
+  face        /marco/face/active (Bool, latched): true while a face check runs; /marco/face/result
+              (String JSON) from face_node, one per check; /marco/belief/not_here (PointStamped,
+              map) after a face that did not match, so the belief map stops pointing at them
   operator    /marco/search/command (String): start | stop | pause | reset
 
 Shows what it is doing on (all for Foxglove):
   /marco/search/phase   String, latched: IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update,
-                        MOVE, FOUND, PAUSED   (State Transitions panel)
+                        MOVE, VERIFY/face, FOUND, PAUSED   (State Transitions panel)
   /marco/search/state   String JSON, latched: phase, reason, cycle, goal, last plan, health of
                         every input (TF, belief, camera, audio, speech, goto_point, Nav2 costmap)
   /marco/search/events  String: one line per decision (also in the log / rosout)
@@ -49,7 +54,7 @@ from marco_audio_msgs.msg import SoundEvent
 from marco_search_msgs.msg import BeliefGrid, PersonDetections
 
 from .planner import Costmap, PlannerConfig, choose_goal
-from .ros_util import LATCHED, quat_from_yaw, stamp_seconds, yaw_of
+from .ros_util import LATCHED, lookup_matrix, quat_from_yaw, stamp_seconds, yaw_of
 from .state_machine import PHASE, SearchConfig, SearchMachine
 
 
@@ -95,6 +100,10 @@ class SearchManager(Node):
         self.goal_viz_pub = self.create_publisher(PoseStamped, "/marco/search/goal", LATCHED)
         self.marker_pub = self.create_publisher(MarkerArray, "/marco/search/markers", LATCHED)
         self.diag_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
+        self.face_pub = self.create_publisher(Bool, "/marco/face/active", LATCHED)
+        self.not_here_pub = self.create_publisher(PointStamped, "/marco/belief/not_here", 10)
+        self.face_on = None
+        self.last_face = None             # last /marco/face/result (dict)
         self.belief_summary = None
 
         self.create_subscription(String, "/marco/search/command", self.on_command, 10)
@@ -105,10 +114,12 @@ class SearchManager(Node):
         self.create_subscription(String, "/goto/status", self.on_goto, 20)
         self.create_subscription(String, "/marco/belief/summary", self.on_summary, LATCHED)
         self.create_subscription(String, "/cmd_vel_mux/active", self.on_mux, LATCHED)
+        self.create_subscription(String, "/marco/face/result", self.on_face, 10)
         if self.use_costmap:
             self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_costmap, 1)
 
         self.set_sensing(False)
+        self.set_face(False)
         self.create_timer(0.1, self.tick)
         self.create_timer(0.5, self.publish_state)
         self.get_logger().info(
@@ -155,6 +166,13 @@ class SearchManager(Node):
                 self.set_sensing(data["on"])
             elif kind == "reset_belief":
                 self.reset_pub.publish(Empty())
+            elif kind == "face":
+                self.set_face(data["on"])
+            elif kind == "reject_person":
+                spot = PointStamped()
+                spot.header.stamp, spot.header.frame_id = self.get_clock().now().to_msg(), self.map_frame
+                spot.point.x, spot.point.y = float(data["x"]), float(data["y"])
+                self.not_here_pub.publish(spot)
         if actions:
             self.publish_state()
 
@@ -162,6 +180,11 @@ class SearchManager(Node):
         if on != self.sensing:
             self.sensing = on
             self.sensing_pub.publish(Bool(data=on))
+
+    def set_face(self, on):
+        if on != self.face_on:
+            self.face_on = on
+            self.face_pub.publish(Bool(data=on))
 
     def send_goal(self, goal):
         msg = PointStamped()
@@ -209,16 +232,35 @@ class SearchManager(Node):
 
     def on_person(self, msg):
         self.last_seen["camera"] = self.now()
+        # Map positions: to skip people already ruled out, and to remember where a checked one stood.
+        matrix, _ = lookup_matrix(self.tf, self.map_frame, msg.header.frame_id, Time.from_msg(msg.header.stamp))
         best = None
         for d in msg.detections:
             if d.type != "POSITION" or d.confidence < self.search_cfg.found_confidence:
                 continue
             distance = math.hypot(d.position.x, d.position.z)      # optical: x right, z forward
+            xy = None
+            if matrix is not None:
+                p = matrix @ np.array([d.position.x, d.position.y, d.position.z, 1.0])
+                xy = (float(p[0]), float(p[1]))
+            if self.machine.is_rejected(xy, self.now()):
+                continue                   # their face already failed this round
             if best is None or distance < best[0]:
-                best = (distance, d.confidence)
+                best = (distance, d.confidence, xy)
         close = best is not None and best[0] <= self.search_cfg.found_distance_m
-        distance, confidence = best if best else (math.inf, 0.0)
-        self.run(self.machine.on_person(close, distance, confidence, self.now()))
+        distance, confidence, xy = best if best else (math.inf, 0.0, None)
+        self.run(self.machine.on_person(close, distance, confidence, self.now(), xy))
+
+    def on_face(self, msg):
+        self.last_seen["face"] = self.now()
+        try:
+            result = json.loads(msg.data)
+        except ValueError:
+            return
+        self.last_face = result
+        distance = result.get("distance")
+        self.run(self.machine.on_face(bool(result.get("match")), int(result.get("faces") or 0),
+                                      None if distance is None else float(distance), self.now()))
 
     def on_goto(self, msg):
         self.last_seen["goto"] = self.now()
@@ -267,6 +309,7 @@ class SearchManager(Node):
             "person_node": self.count_publishers("/marco/person/detections") > 0,
             "radar_publisher": self.count_publishers("/radar/targets") > 0,
             "thermal_node": self.count_publishers("/marco/thermal/detections") > 0,
+            "face_node": self.count_publishers("/marco/face/result") > 0,
             "nav2_costmap_age_s": age("costmap"),
             "camera_frame_age_s": age("camera"),
             "belief_age_s": age("belief"),
@@ -312,6 +355,17 @@ class SearchManager(Node):
                 ("last plan", plan.get("mode", "-") + ": " + str(plan.get("reason", "-"))),
                 ("navigation failures in a row", snap["failures"]), ("e-stop", snap["estop"]),
                 ("found", snap["found"])]))
+        if self.search_cfg.face_check:
+            face, last = snap.get("face"), self.last_face or {}
+            out.status.append(status(
+                "face check", OK, (f"checking: {face['checks']}/{face['of']} checks, best distance "
+                                   f"{face['best_distance']}" if face else "waiting for a close person"), [
+                    ("people ruled out this round (map xy)", snap["rejected"] or "-"),
+                    ("last check", "-" if not last else
+                     f"{last.get('faces')} face(s), distance {last.get('distance')}, "
+                     f"{'MATCH' if last.get('match') else 'no match'}"
+                     + (f" [{last['error']}]" if last.get("error") else "")),
+                    ("match threshold", last.get("threshold", "-"))]))
         b = self.belief_summary
         if b is None:
             out.status.append(status("belief", WARN, "no belief map yet"))
@@ -354,6 +408,10 @@ class SearchManager(Node):
                "not running: no camera evidence and no 'found'", WARN)
         health("radar_publisher", h["radar_publisher"], "running",
                "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
+        if self.search_cfg.face_check:
+            health("face_node", h["face_node"], "running",
+                   "not running: a close person is found WITHOUT a face check" if self.search_cfg.face_unavailable_found
+                   else "not running: nobody can be found", ERROR)
         if self.thermal_expected or h["thermal_node"]:
             health("thermal_node", h["thermal_node"], "running",
                    "not running: no thermal evidence (is the OAK Thermal on enx00e04c681191?)", WARN)
@@ -411,6 +469,7 @@ class SearchManager(Node):
         if self.machine.state in ("MOVE",):
             self.cancel_pub.publish(Empty())
         self.set_sensing(False)
+        self.set_face(False)
 
 
 def main(args=None):

@@ -26,7 +26,7 @@ NODES+='|rko_lio/online_node|cloud_gate\.py|rtabmap_slam/rtabmap|rtabmap_util/|m
 NODES+='|pointcloud_to_laserscan_node|nav2_[a-z_]+/[a-z_]+|foxglove_bridge/foxglove_bridge'
 NODES+='|ros2 bag record'
 # marco_search demo (search_demo.launch.py): search loop, belief map, camera, ears + voice, goto
-NODES+='|marco_search/(belief_node|person_node|search_manager|sim_world)|marco_audio/(audio_node|speech_node)'
+NODES+='|marco_search/(belief_node|person_node|search_manager|sim_world|face_node)|marco_audio/(audio_node|speech_node)'
 NODES+='|goto_point\.py|static_transform_publisher.*(camera_link|mic_array_link|radar_link)'
 NODES+='|radar_publisher/radar_publisher'
 

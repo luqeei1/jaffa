@@ -260,3 +260,25 @@ def to_occupancy_values(belief, ratio_max=20.0):
     """
     ratio = np.asarray(belief, dtype=float) * belief.size
     return np.clip(np.round(100.0 * ratio / ratio_max), 0, 100).astype(np.int8)
+
+
+def near_any(xy, spots, radius):
+    """True if map xy is within radius of any of the spots [(x, y)]."""
+    return any((xy[0] - x) ** 2 + (xy[1] - y) ** 2 <= radius * radius for x, y in spots)
+
+
+def drop_near(people, spots, radius):
+    """Leave out the people (camera / thermal [(xy, cov, conf)] or radar [(xy, fraction)]) standing
+    within radius of a spot ruled out by a failed face check."""
+    if not spots:
+        return list(people)
+    return [p for p in people if not near_any(p[0], spots, radius)]
+
+
+def not_here_likelihood(xy, radius=1.0, keep=0.05):
+    """A face check said the person at xy is not the child: the cells within radius keep only `keep`
+    of their weight (soft edge over the outer 30 %, so the belief does not get a sharp hole)."""
+    d = np.hypot(sf.XX - xy[0], sf.YY - xy[1])
+    inner = 0.7 * radius
+    t = np.clip((d - inner) / max(radius - inner, 1e-9), 0.0, 1.0)     # 0 inside, 1 at the edge
+    return keep + (1.0 - keep) * t

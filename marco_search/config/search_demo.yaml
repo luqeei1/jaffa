@@ -55,6 +55,9 @@ belief_node:
     thermal_miss_p_detect: 0.3      # kept low: the RealSense miss already covers most of the same view
     thermal_miss_max_range_m: 3.5   # thermal distances come from the RealSense depth: same trusted range
     thermal_min_frames: 3           # fewer frames in a stop = thermal_node not running, no update
+    not_here_radius_m: 1.0          # a person whose face failed: belief and later sightings within this are dropped
+    not_here_keep: 0.05             # the belief there keeps 5 % of its weight
+    not_here_forget_s: 60.0         # people there count again after this (keep = search.reject_forget_s)
     summary_radius_m: 0.75
     viz_ratio_max: 20.0             # /marco/belief/grid: 100 = 20x the uniform probability
 
@@ -97,6 +100,21 @@ thermal_node:                       # launch with thermal:=true; distances from 
     image_rate_hz: 2.0
     jpeg_quality: 70
 
+face_node:                          # launch with face:=true (the default); runs on marco_face_detection/face_env
+  ros__parameters:
+    source: camera                  # camera | sim (launch sets sim when sim:=true)
+    reference_path: ""              # empty = marco_face_detection/reference.jpg (the phone app's upload)
+    model_name: SFace               # as marco_face_detection/face_detection.py
+    detector_backend: opencv
+    threshold: 0.50                 # match = face distance <= this (face_detection.py's CUSTOM_THRESHOLD).
+                                    # DeepFace's own SFace default is 0.593: raise it if real matches fail
+    min_face_confidence: 0.5        # weaker face detections are not faces
+    rate_hz: 2.0                    # checks per second at most (~0.15 s each on the Orin): 15 checks >= 7.5 s
+    reference_max_side: 1280        # the phone photo is shrunk to this before finding its face
+    frame_max_age_s: 1.0
+    publish_image: true             # /marco/face/image/compressed for Foxglove
+    sim_match_after: 3              # sim only: check 3 matches (0 = never)
+
 search_manager:
   ros__parameters:
     map_frame: map
@@ -124,6 +142,17 @@ search_manager:
       found_confidence: 0.5
       found_frames: 2
       reset_belief_on_start: true
+      # Face check before "found you" (launch face:=true sets face_check). The robot stays still while
+      # face_node checks; no match in face_attempts checks = not the child: ignore them, search on.
+      face_check: false
+      face_attempts: 15
+      face_matches_needed: 1
+      face_start_timeout_s: 8.0
+      face_unavailable_found: true  # face_node not answering: true = "found you" anyway (logged as unchecked)
+      face_max_s: 40.0
+      reject_radius_m: 1.0          # a person whose face failed is not checked again within this ...
+      reject_forget_s: 60.0         # ... for this long: then they get another check (face turned away?)
+      wrong_person_clip: ""         # a speech_node clip to say after a failed check ("" = say nothing)
     planner:
       min_peak_ratio: 3.0
       localised_radius_m: 0.75

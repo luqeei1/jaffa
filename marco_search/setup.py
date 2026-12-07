@@ -40,6 +40,7 @@ setup(
     entry_points={
         "console_scripts": [
             "belief_node = marco_search.belief_node:main",
+            "face_node = marco_search.face_node:main",
             "person_node = marco_search.person_node:main",
             "search_manager = marco_search.search_manager:main",
             "sim_world = marco_search.sim_world:main",

@@ -221,3 +221,25 @@ def test_thermal_miss_with_the_thermal_view():
     assert miss[_cell(2.0, 0.0)] == pytest.approx(0.7)
     assert miss[_cell(1.0, 1.5)] == pytest.approx(1.0)      # 56 deg off axis: outside +-42.5
     assert miss[_cell(4.5, 0.0)] == pytest.approx(1.0)      # beyond the depth range
+
+
+def test_not_here_lowers_the_belief_around_a_ruled_out_person_only():
+    fusion = sf.BeliefMapFilter(diffusion_amount=0.0)
+    det = SimpleNamespace(type="POSITION", confidence=0.9, position=np.array([2.0, 1.0, 0.0]),
+                          covariance=np.eye(3) * 0.04)
+    fusion.update(visual=core.camera_likelihood(core.detections_to_map([det], np.eye(4)), floor=0.05))
+    assert np.hypot(*(np.array(core.summarise(fusion.belief)["peak_xy"]) - [2.0, 1.0])) < 0.2
+    likelihood = core.not_here_likelihood((2.0, 1.0), radius=1.0, keep=0.05)
+    assert likelihood.min() == pytest.approx(0.05) and likelihood.max() == pytest.approx(1.0)
+    fusion.update(visual=likelihood)
+    peak = np.array(core.summarise(fusion.belief)["peak_xy"])
+    assert np.hypot(*(peak - [2.0, 1.0])) > 0.7              # the peak has left the ruled-out person
+
+
+def test_drop_near_leaves_out_people_at_ruled_out_spots():
+    people = [(np.array([2.0, 1.0]), None, 0.9), (np.array([-1.0, 3.0]), None, 0.8)]
+    kept = core.drop_near(people, [(2.2, 0.8)], 1.0)
+    assert len(kept) == 1 and kept[0][2] == 0.8
+    assert core.drop_near(people, [], 1.0) == people
+    tracks = [(np.array([2.5, 1.0]), 0.9)]                    # radar tracks: (xy, fraction)
+    assert core.drop_near(tracks, [(2.0, 1.0)], 1.0) == []

@@ -20,6 +20,10 @@ What this file starts:
                  belief map. Needs camera:=true
   radar:=true    radar_publisher (LD2450 on USB, /radar/targets) and static TF base_link -> radar_link
                  (radar_x, radar_y, radar_z, radar_yaw_deg). With sim:=true, sim_world fakes the radar
+  face:=true     face_node: before "found you", the close person's face is compared with the
+                 reference photo from the phone app (marco_face_detection/reference.jpg). No match in
+                 search.face_attempts checks = not the child, search on. Runs on
+                 marco_face_detection/face_env's Python (DeepFace). face:=false = found on any person
   belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections + radar targets
                  (+ thermal people with thermal:=true)
   search_manager the stop / call Marco / sense / plan / drive loop
@@ -53,6 +57,10 @@ ARGS = [
     ("radar", "true", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
     ("radar_port", "", "radar serial port (empty = radar_publisher's default, the FTDI cable by id)"),
     ("radar_flip_x", "false", "true if the LD2450 is mounted upside down (mirrors left and right)"),
+    ("face", "true", "check the close person's face against the reference photo before 'found you' (face_node)"),
+    ("face_python", "auto", "face_node interpreter: auto = <repo>/marco_face_detection/face_env/bin/python if it "
+     "exists (it has deepface), system = ROS's python3, or a path"),
+    ("face_threshold", "", "face_node: match = face distance <= this (empty = params file, 0.50)"),
     ("goto", "true", "start p3at_real goto_point.py --listen"),
     ("foxglove", "true", "start foxglove_bridge if it is installed"),
     ("foxglove_port", "8765", "foxglove_bridge port"),
@@ -129,6 +137,22 @@ def _camera_python(context, sim):
     roots.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
     for root in roots:
         venv = os.path.join(os.path.expanduser(root), "rgbd", ".venv", "bin", "python") if root else ""
+        if venv and os.access(venv, os.X_OK):
+            return venv
+    return None
+
+
+def _face_python(context, sim):
+    """Interpreter for face_node (needs deepface), or None for the entry point's own python3."""
+    choice = _text(context, "face_python")
+    if sim or choice in ("", "system"):
+        return None
+    if choice != "auto":
+        return os.path.expanduser(choice)
+    roots = [os.environ.get("JAFFA_ROOT", ""),
+             os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))]
+    for root in roots:
+        venv = os.path.join(os.path.expanduser(root), "marco_face_detection", "face_env", "bin", "python") if root else ""
         if venv and os.access(venv, os.X_OK):
             return venv
     return None
@@ -235,6 +259,23 @@ def _setup(context):
             out.append(Node(package="marco_search", executable="thermal_node", name="thermal_node",
                             output="screen", parameters=[params, {"run_when": _text(context, "run_when")}],
                             prefix=python))
+    face = _flag(context, "face")
+    if face:
+        if not _flag(context, "camera"):
+            notes.append("face:=true needs camera:=true: face_node not started, any close person is found")
+            face = False
+        else:
+            face_params = {"source": "sim" if sim else "camera"}
+            if _text(context, "face_threshold"):
+                face_params["threshold"] = _number(context, "face_threshold")
+            python = _face_python(context, sim)
+            if not sim and python is None:
+                notes.append("face_node: marco_face_detection/face_env not found, running on ROS's python3 "
+                             "(needs deepface there)")
+            notes.append("face_node: face check before 'found you'" + (" (simulated: matches on check 3)" if sim else
+                                                                      f" on {python or 'python3'}"))
+            out.append(Node(package="marco_search", executable="face_node", name="face_node",
+                            output="screen", parameters=[params, face_params], prefix=python))
     out.append(Node(package="marco_search", executable="belief_node", name="belief_node",
                     output="screen", parameters=[params, {"accept_unclassified": _flag(context, "any_sound"),
                                                          "radar_enabled": radar,
@@ -242,7 +283,8 @@ def _setup(context):
     out.append(Node(package="marco_search", executable="search_manager", name="search_manager",
                     output="screen", parameters=[params, {"autostart": _flag(context, "autostart"),
                                                           "accept_unclassified": _flag(context, "any_sound"),
-                                                          "thermal_expected": thermal}]))
+                                                          "thermal_expected": thermal,
+                                                          "search.face_check": face}]))
 
     # ---- navigation interface -----------------------------------------------------------------
     if not sim and _flag(context, "goto"):

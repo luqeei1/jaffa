@@ -9,20 +9,31 @@
                      decide: planner -> goal (or stay and sense again) ------+
           MOVE: drive for at most move_period_s (10 s in search_demo.yaml), or until arrived / failed -> SENSE
     any state: person close in front of the camera -> FOUND ("found you", stop)
+               (with face_check: -> VERIFY first, see below)
                e-stop -> PAUSED (start resumes, once the e-stop is released)
+
+    VERIFY (face_check on): the robot stays still and face_node compares the faces in the camera with
+           the reference photo (marco_face_detection/reference.jpg, uploaded from the phone app),
+           one attempt at a time. face_matches_needed matching attempts -> FOUND ("found you").
+           face_attempts attempts without that (no face in view counts as an attempt) -> this person
+           is not the one: their spot is remembered (no face check for people within reject_radius_m
+           of it for reject_forget_s, and belief_node is told "not here"), then back to SETTLE.
+           Forgetting after a while gives a child who kept their face turned away another check.
 
 The ROS node (search_manager.py) feeds events in (on_*) and calls tick() ten times a second;
 both return the actions to carry out, in order:
-    cancel_goal, send_goal {x, y, mode, reason}, say {clip}, sensing {on}, reset_belief, log {text, level}
+    cancel_goal, send_goal {x, y, mode, reason}, say {clip}, sensing {on}, reset_belief,
+    face {on} (face_node checks faces while on), reject_person {x, y} (map frame), log {text, level}
 """
 from dataclasses import dataclass
 
-IDLE, SETTLE, CALL, LISTEN, UPDATE, MOVE, FOUND, PAUSED = (
-    "IDLE", "SETTLE", "CALL", "LISTEN", "UPDATE", "MOVE", "FOUND", "PAUSED")
+IDLE, SETTLE, CALL, LISTEN, UPDATE, MOVE, VERIFY, FOUND, PAUSED = (
+    "IDLE", "SETTLE", "CALL", "LISTEN", "UPDATE", "MOVE", "VERIFY", "FOUND", "PAUSED")
 SENSING = (SETTLE, CALL, LISTEN, UPDATE)
 RUNNING = SENSING + (MOVE,)
+ACTIVE = RUNNING + (VERIFY,)             # a round in progress (the e-stop pauses these)
 PHASE = {IDLE: "IDLE", SETTLE: "SENSE/settle", CALL: "SENSE/call", LISTEN: "SENSE/listen",
-         UPDATE: "SENSE/update", MOVE: "MOVE", FOUND: "FOUND", PAUSED: "PAUSED"}
+         UPDATE: "SENSE/update", MOVE: "MOVE", VERIFY: "VERIFY/face", FOUND: "FOUND", PAUSED: "PAUSED"}
 
 
 @dataclass
@@ -47,6 +58,16 @@ class SearchConfig:
     found_confidence: float = 0.5
     found_frames: int = 2               # consecutive camera frames with a close person
     reset_belief_on_start: bool = True
+    # Face check before "found you" (face_node). Off = any close person is found, as before.
+    face_check: bool = False
+    face_attempts: int = 15             # face checks before giving up on this person
+    face_matches_needed: int = 1        # matching checks needed for FOUND
+    face_start_timeout_s: float = 8.0   # no answer from face_node at all this long: see face_unavailable_found
+    face_unavailable_found: bool = True  # face_node silent: True = found anyway (logged), False = search on
+    face_max_s: float = 40.0            # whole check at most this long, then treated as not a match
+    reject_radius_m: float = 1.0        # a rejected person: no face check within this of their spot ...
+    reject_forget_s: float = 60.0       # ... for this long (0 = for the rest of the round)
+    wrong_person_clip: str = ""         # said after a failed face check ("" = say nothing)
 
 
 class SearchMachine:
@@ -73,6 +94,13 @@ class SearchMachine:
         self.best_polo = None            # best Polo direction confidence heard at this stop
         self.last_plan = {}
         self.found = None
+        self.candidate = None            # the close person being face-checked: {distance_m, confidence, xy}
+        self.face_tries = 0
+        self.face_matches = 0
+        self.face_best = None            # smallest face distance seen in this check (lower = more alike)
+        self.face_answered = False
+        self.rejected = []               # (x, y, when) of people whose face did not match, this round
+        self.now = 0.0                   # time of the last event or tick
         self._out = []
 
     # ---- helpers ------------------------------------------------------------------------------
@@ -88,10 +116,13 @@ class SearchMachine:
 
     def _go(self, state, now, reason, pause=0.0):
         leaving_move = self.state == MOVE
+        leaving_verify = self.state == VERIFY and state != VERIFY
         self.state, self.since, self.reason = state, now, reason
         self._log(f"{PHASE[state]}: {reason}", "warn" if state == PAUSED else "info")
         if leaving_move and self.goal is not None:
             self._emit("cancel_goal")
+        if leaving_verify:
+            self._emit("face", on=False)
         if state not in (MOVE,):
             self.goal = None
         if state == SETTLE:
@@ -113,6 +144,10 @@ class SearchMachine:
             self._emit("sensing", on=False)
             self.sense_closed_at = now
             self.belief_fresh = False
+        elif state == VERIFY:
+            self._emit("sensing", on=False)
+            self.face_tries, self.face_matches, self.face_best, self.face_answered = 0, 0, None, False
+            self._emit("face", on=True)
         elif state == FOUND:
             self._emit("sensing", on=False)
             self._emit("say", clip=self.cfg.found_clip)
@@ -134,6 +169,7 @@ class SearchMachine:
                 self._log("cannot start: the e-stop is engaged (release it first)", "warn")
             elif self.state in (IDLE, FOUND):
                 self.cycle, self.failures, self.found = 0, 0, None
+                self.rejected, self.candidate = [], None
                 if self.cfg.reset_belief_on_start:
                     self._emit("reset_belief")
                 self._go(SETTLE, now, "round started")
@@ -176,18 +212,83 @@ class SearchMachine:
             self.belief_fresh = True
         return self._flush()
 
-    def on_person(self, close, distance, confidence, now):
+    def active_rejections(self, now=None):
+        """[(x, y)] of the people ruled out by a face check and not forgotten yet."""
+        now = self.now if now is None else now
+        keep = self.cfg.reject_forget_s
+        return [(x, y) for x, y, t in self.rejected if keep <= 0 or now - t < keep]
+
+    def is_rejected(self, xy, now=None):
+        """True if a person at map xy is near someone whose face failed a check recently."""
+        if xy is None:
+            return False
+        r = self.cfg.reject_radius_m
+        return any((xy[0] - rx) ** 2 + (xy[1] - ry) ** 2 <= r * r for rx, ry in self.active_rejections(now))
+
+    def on_person(self, close, distance, confidence, now, xy=None):
+        """The closest person in front of the camera that is not a rejected one (search_manager
+        picks it with is_rejected); xy = their map position, or None without TF."""
+        self.now = now
         if self.state not in RUNNING:
             return self._flush()
-        if not close:
+        if not close or self.is_rejected(xy, now):
             self.close_count = 0
             return self._flush()
         self.close_count += 1
         if self.close_count >= self.cfg.found_frames:
-            self.found = {"distance_m": round(distance, 2), "confidence": round(confidence, 2)}
-            self._go(FOUND, now, f"person {distance:.1f} m in front of the camera "
-                                 f"(confidence {confidence:.2f}): found you!")
+            person = {"distance_m": round(distance, 2), "confidence": round(confidence, 2),
+                      "xy": None if xy is None else [round(float(xy[0]), 2), round(float(xy[1]), 2)]}
+            if self.cfg.face_check:
+                self.candidate = person
+                self._go(VERIFY, now, f"person {distance:.1f} m in front of the camera "
+                                      f"(confidence {confidence:.2f}): checking their face "
+                                      f"(up to {self.cfg.face_attempts} tries)")
+            else:
+                self.found = person
+                self._go(FOUND, now, f"person {distance:.1f} m in front of the camera "
+                                     f"(confidence {confidence:.2f}): found you!")
         return self._flush()
+
+    def on_face(self, match, faces, distance, now):
+        """One face check from face_node: match (bool), faces (how many in the frame), distance
+        (smallest face distance to the reference, None without a face)."""
+        if self.state != VERIFY:
+            return self._flush()
+        c = self.cfg
+        self.face_answered = True
+        self.face_tries += 1
+        if distance is not None:
+            self.face_best = distance if self.face_best is None else min(self.face_best, distance)
+        if match:
+            self.face_matches += 1
+        what = ("no face in view" if not faces else
+                f"{faces} face(s), closest distance {'?' if distance is None else f'{distance:.2f}'}: "
+                f"{'MATCH' if match else 'no match'}")
+        self._log(f"face check {self.face_tries}/{c.face_attempts}: {what}")
+        if self.face_matches >= c.face_matches_needed:
+            self.found = dict(self.candidate or {}, face_distance=round(distance, 3) if distance is not None else None,
+                              face_checks=self.face_tries)
+            shown = "?" if distance is None else f"{distance:.2f}"
+            self._go(FOUND, now, f"face matches the reference photo (distance {shown}, "
+                                 f"check {self.face_tries}): found you!")
+        elif self.face_tries >= c.face_attempts:
+            self._reject(now, f"no face match in {self.face_tries} checks")
+        return self._flush()
+
+    def _reject(self, now, why):
+        """The person being checked is not the one: remember where, then search on."""
+        person = self.candidate or {}
+        xy = person.get("xy")
+        if xy is not None:
+            self.rejected.append((xy[0], xy[1], now))
+            self._emit("reject_person", x=xy[0], y=xy[1])
+        best = ", never saw a face" if self.face_best is None else f", best distance {self.face_best:.2f}"
+        where = "" if xy is None else f" at ({xy[0]:.2f}, {xy[1]:.2f})"
+        self.candidate = None
+        if self.cfg.wrong_person_clip:
+            self._emit("say", clip=self.cfg.wrong_person_clip)
+        self._go(SETTLE, now, f"{why}{best}: not the right person{where}, searching again",
+                 pause=self.cfg.no_goal_pause_s)
 
     def on_goal_status(self, state, goal_xy, message, now):
         if self.state != MOVE or self.goal is None:
@@ -213,7 +314,7 @@ class SearchMachine:
         if status == "estop":
             if not self.estop:
                 self.estop = True
-                if self.state in RUNNING:
+                if self.state in ACTIVE:
                     self._go(PAUSED, now, "e-stop engaged")
         elif self.estop:
             self.estop = False
@@ -224,6 +325,7 @@ class SearchMachine:
     def tick(self, now, robot_pose):
         """robot_pose: (x, y, yaw) in the map frame, or None if TF is not available."""
         c = self.cfg
+        self.now = now
         if self.state == SETTLE and now >= self.settle_until:
             self._go(CALL, now, f"cycle {self.cycle + 1}: " + ("calling Marco" if c.call_marco else "looking"))
             if not c.call_marco:
@@ -250,6 +352,17 @@ class SearchMachine:
                 self._go(UPDATE, now, f"{heard} after {self.calls} calls: carrying on with the camera")
         elif self.state == UPDATE and (self.belief_fresh or now - self.since >= c.belief_wait_s):
             self._decide(now, robot_pose)
+        elif self.state == VERIFY:
+            waited = now - self.since
+            if not self.face_answered and waited > c.face_start_timeout_s:
+                if c.face_unavailable_found:
+                    self.found = dict(self.candidate or {}, face_checks=0)
+                    self._go(FOUND, now, f"face_node did not answer in {c.face_start_timeout_s:g} s "
+                                         "(is it running?): found you, WITHOUT a face check")
+                else:
+                    self._reject(now, f"face_node did not answer in {c.face_start_timeout_s:g} s")
+            elif waited > c.face_max_s:
+                self._reject(now, f"face check took over {c.face_max_s:g} s ({self.face_tries} checks)")
         elif self.state == MOVE:
             if not self.goal_acked and now - self.goal_sent_at > c.goal_ack_timeout_s:
                 self._fail(now, "navigation did not take the goal (is goto_point.py / nav.launch.py running?)")
@@ -284,4 +397,9 @@ class SearchMachine:
                 "acknowledged": self.goal_acked},
             "failures": self.failures, "estop": self.estop, "last_plan": self.last_plan,
             "found": self.found,
+            "face": None if self.state != VERIFY else {
+                "checks": self.face_tries, "of": self.cfg.face_attempts, "matches": self.face_matches,
+                "best_distance": None if self.face_best is None else round(self.face_best, 3),
+                "person": self.candidate},
+            "rejected": [[round(x, 2), round(y, 2)] for x, y in self.active_rejections(now)],
         }

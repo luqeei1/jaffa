@@ -209,3 +209,125 @@ def test_found_while_calling_again():
     m.on_person(True, 1.0, 0.9, t + LISTEN_END + 0.1)
     m.on_person(True, 1.0, 0.9, t + LISTEN_END + 0.3)
     assert m.state == FOUND
+
+
+# ---- face check before "found you" (VERIFY) -------------------------------------------------------
+from marco_search.state_machine import VERIFY  # noqa: E402
+
+
+def close_person(m, t, xy=(2.0, 0.0)):
+    """Two close frames: with face_check this starts VERIFY."""
+    m.on_person(True, 1.0, 0.9, t, xy)
+    return m.on_person(True, 1.0, 0.9, t + 0.2, xy)
+
+
+def test_face_check_match_is_found():
+    m = machine(face_check=True)
+    t = run_to_move(m)
+    a = close_person(m, t + 1)
+    assert m.state == VERIFY and kinds(a) == ["cancel_goal", "sensing", "face"]
+    assert [d for k, d in a if k == "face"] == [{"on": True}]
+    assert m.on_face(False, 0, None, t + 2) and m.state == VERIFY     # no face in view: keep checking
+    a = m.on_face(True, 1, 0.31, t + 2.5)
+    assert m.state == FOUND and kinds(a) == ["face", "sensing", "say"]
+    assert m.found["face_distance"] == 0.31 and m.found["face_checks"] == 2
+
+
+def test_face_check_gives_up_after_the_attempts_and_ignores_that_person():
+    m = machine(face_check=True, face_attempts=15)
+    t = run_to_move(m)
+    close_person(m, t + 1, xy=(2.0, 0.5))
+    for i in range(14):
+        m.on_face(False, 1, 0.8, t + 2 + i * 0.5)
+        assert m.state == VERIFY
+    a = m.on_face(False, 1, 0.7, t + 10)
+    assert m.state == SETTLE
+    assert kinds(a) == ["reject_person", "face"]
+    assert [d for k, d in a if k == "reject_person"] == [{"x": 2.0, "y": 0.5}]
+    assert "not the right person" in m.reason and m.active_rejections() == [(2.0, 0.5)]
+    # back to searching: the same person (a little noise in where they are seen) no longer counts
+    t = t + 12
+    m.tick(t, (0, 0, 0))
+    assert m.state == CALL
+    close_person(m, t + 0.1, xy=(2.3, 0.3))
+    assert m.state == CALL
+    close_person(m, t + 0.5, xy=None)                 # no TF: cannot tell, so it is checked again
+    assert m.state == VERIFY
+
+
+def test_someone_else_is_still_checked_after_a_rejection():
+    m = machine(face_check=True, face_attempts=2)
+    t = run_to_move(m)
+    close_person(m, t + 1, xy=(2.0, 0.0))
+    m.on_face(False, 0, None, t + 2)
+    m.on_face(False, 0, None, t + 2.5)
+    assert m.state == SETTLE
+    m.tick(t + 5, (0, 0, 0))
+    close_person(m, t + 5.1, xy=(-1.0, 3.0))
+    assert m.state == VERIFY
+
+
+def test_new_round_forgets_rejected_people():
+    m = machine(face_check=True, face_attempts=1)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    m.on_face(False, 1, 0.9, t + 2)
+    assert m.rejected
+    m.command("stop", t + 3)
+    m.command("start", t + 4)
+    assert m.rejected == []
+
+
+def test_face_node_silent_falls_back_to_found_or_searches_on():
+    m = machine(face_check=True)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    m.tick(t + 1.2 + 7.9, (0, 0, 0))
+    assert m.state == VERIFY
+    m.tick(t + 1.2 + 8.1, (0, 0, 0))
+    assert m.state == FOUND and "WITHOUT a face check" in m.reason
+
+    m = machine(face_check=True, face_unavailable_found=False)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    m.tick(t + 1.2 + 8.1, (0, 0, 0))
+    assert m.state == SETTLE and m.active_rejections() == [(2.0, 0.0)] and "never saw a face" in m.reason
+
+
+def test_slow_face_checks_time_out():
+    m = machine(face_check=True, face_attempts=100, face_max_s=10.0)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    m.on_face(False, 1, 0.9, t + 2)
+    m.tick(t + 1.2 + 10.1, (0, 0, 0))
+    assert m.state == SETTLE and "took over 10 s" in m.reason
+
+
+def test_estop_during_face_check_pauses_and_switches_face_off():
+    m = machine(face_check=True)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    a = m.on_mux("estop", t + 2)
+    assert m.state == PAUSED and "face" in kinds(a)
+    assert m.on_face(True, 1, 0.2, t + 3) == [] and m.state == PAUSED   # late answers are ignored
+
+
+def test_without_face_check_close_person_is_found_at_once():
+    m = machine()
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    assert m.state == FOUND and m.found["xy"] == [2.0, 0.0]
+
+
+def test_rejected_person_gets_another_check_after_reject_forget_s():
+    m = machine(face_check=True, face_attempts=1, reject_forget_s=60.0)
+    t = run_to_move(m)
+    close_person(m, t + 1)
+    m.on_face(False, 0, None, t + 2)                  # rejected at t + 2 (never saw a face)
+    m.tick(t + 4, (0, 0, 0))
+    close_person(m, t + 30)
+    assert m.state == CALL                            # still ruled out
+    m.tick(t + 62.1, (0, 0, 0))
+    assert m.active_rejections() == []
+    close_person(m, t + 62.2)
+    assert m.state == VERIFY                          # checked again
