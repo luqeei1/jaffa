@@ -68,3 +68,24 @@ def test_goal_outside_costmap_walks_back_towards_robot():
     costmap = Costmap(-1.0, -1.0, 0.1, data)
     x, y, adjusted = make_free((3.0, 0.0), (0.0, 0.0), costmap, PlannerConfig(goal_search_radius_m=0.5))
     assert adjusted and x < 1.0 and costmap.cost(x, y) == 0
+
+
+def test_cluttered_room_falls_back_to_a_cell_close_to_obstacles():
+    # 8 Dec run 141048: everything in reach cost 70-99, so "no free cell" every cycle and no driving
+    data = np.full((100, 100), 75, dtype=np.int8)            # all "close to an obstacle"
+    data[:, 60:] = 99                                        # beyond x = 1.0: touching
+    costmap = Costmap(-5.0, -5.0, 0.1, data)
+    belief = gaussian(3.0, 0.0, 0.3)
+    goal, info = choose_goal(belief, XX, YY, (0.0, 0.0), 0.0, PlannerConfig(), costmap)
+    assert goal is not None and goal.mode == "approach" and info["near_obstacles"]
+    assert costmap.cost(goal.x, goal.y) == 75 and "close to obstacles" in goal.reason
+    goal, info = choose_goal(belief, XX, YY, (0.0, 0.0), 0.0, PlannerConfig(fallback_cost_max=0), costmap)
+    assert goal is None and "no free cell" in info["reason"]
+
+
+def test_free_cell_preferred_over_fallback():
+    data = np.full((100, 100), 75, dtype=np.int8)
+    data[45:55, 65:70] = 0                                   # a free patch at x 1.5 .. 2.0
+    costmap = Costmap(-5.0, -5.0, 0.1, data)
+    goal, info = choose_goal(gaussian(3.0, 0.0, 0.3), XX, YY, (0.0, 0.0), 0.0, PlannerConfig(), costmap)
+    assert costmap.cost(goal.x, goal.y) == 0 and "near_obstacles" not in info

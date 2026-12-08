@@ -45,6 +45,12 @@ Start-up order: lidar, then RKO-LIO once clouds are steady (15+ s after the L2 r
 once odometry is steady. **Keep the robot still until RKO-LIO prints
 "Odometry map frame initialized".**
 
+Odometry (8 Dec): by default `odom_fusion.py` owns `odom -> base_link`: wheel distance from p2os plus
+the L2 IMU's gyro for heading, held exactly still while the wheels are (the gyro bias is re-measured
+then). RTAB-Map refines each step with lidar ICP. RKO-LIO still runs, for comparison only (its TF goes
+to `/rko_lio/tf`; `/rko_lio/odom` is logged). On 8 Dec RKO-LIO had "driven" 45.7 m for 2.2 m of wheel
+travel, most of it on a robot standing still. `odom_source:=lio` goes back to RKO-LIO owning the TF.
+
 ## Drive from a Windows/Linux laptop
 
 With SLAM running on the robot, open a terminal on the laptop and run:
@@ -123,7 +129,7 @@ In the run folder:
 - `map2d.pgm` / `map2d.yaml`: 2D occupancy grid, saved every 15 s
 - `rtabmap.db`: keyframes + pose graph (open with `rtabmap-databaseViewer rtabmap.db`)
 - `bag/`: raw lidar + IMU, odometries, TF, cmd_vel, Nav2 costmaps + goals
-- `trajectory.csv`: SLAM pose, RKO-LIO and wheel odometry at 5 Hz
+- `trajectory.csv`: SLAM pose, RKO-LIO, wheel and fused (`odom_fusion.py`) odometry at 5 Hz
 - `nav_goals.csv`: one row per Nav2 goal (target, result, time, distance)
 - `rko_lio_run_*/`: RKO-LIO trajectory (written on Ctrl-C)
 - `console.log`, `ros_log/`

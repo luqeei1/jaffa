@@ -1,13 +1,15 @@
 """Teleoperated full SLAM on the Jetson: odometry.launch.py + RTAB-Map loop closure and maps.
 
-  RKO-LIO (lidar + IMU) ─► TF odom -> base_link          smooth odometry
+  odom_fusion (wheels + gyro) ─► TF odom -> base_link    smooth odometry (odom_source:=lio: RKO-LIO)
   /unilidar/cloud ─► lidar_deskewing ─► point_cloud_assembler (1 s of scans, ~10 L2 frames)
                  ─► rtabmap ─► TF map -> odom           drift correction from loop closures
                              /map (2D occupancy grid)   for navigation
                              <run_dir>/rtabmap.db       every keyframe + graph (3D map, poses)
 
 Start-up order: lidar ─► (clouds steady) RKO-LIO ─► (odometry steady) RTAB-Map, each gated by
-wait_for_data.py, so nothing runs on missing data.
+wait_for_data.py, so nothing runs on missing data. With odom_source:=fused (default since 8 Dec)
+RTAB-Map waits for /odometry/fused instead, and refines every odometry step with lidar ICP
+(RGBD/NeighborLinkRefining), so the slow drift of wheels + gyro is corrected scan by scan.
 
 Based on rtabmap_examples/lidar3d_assemble.launch.py with external odometry. Settings for a ground
 robot indoors: planar graph (3 DoF), 0.1 m ICP voxels, a 2D grid of obstacles between the floor and
@@ -21,7 +23,7 @@ from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunch
                             RegisterEventHandler)
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -53,7 +55,7 @@ def generate_launch_description():
              remappings=[('scan_cloud', 'assembled_cloud')],
              parameters=[{
                  'frame_id': 'base_link',
-                 'odom_frame_id': 'odom',        # odometry from TF (RKO-LIO)
+                 'odom_frame_id': 'odom',        # odometry from TF (odom_fusion.py, or RKO-LIO)
                  'map_frame_id': 'map',
                  'database_path': PathJoinSubstitution([run_dir, 'rtabmap.db']),
                  'subscribe_depth': False, 'subscribe_rgb': False,
@@ -64,6 +66,9 @@ def generate_launch_description():
                  'Rtabmap/DetectionRate': '0',   # one update per assembled cloud (1 Hz)
                  'RGBD/LinearUpdate': '0.05', 'RGBD/AngularUpdate': '0.05',
                  'RGBD/ProximityMaxGraphDepth': '0', 'RGBD/ProximityPathMaxNeighbors': '1',
+                 # ICP between consecutive keyframes corrects the odometry step (8 Dec, wheel + gyro
+                 # odometry). If ICP fails for a step, the odometry's own step is kept.
+                 'RGBD/NeighborLinkRefining': 'true',
                  'Mem/NotLinkedNodesKept': 'false', 'Mem/STMSize': '30',
                  'Reg/Strategy': '1',            # ICP (lidar) registration
                  'Reg/Force3DoF': 'true',        # flat floors: x, y, yaw only
@@ -84,6 +89,10 @@ def generate_launch_description():
                  'Grid/NormalsSegmentation': 'false',
                  'Grid/MaxGroundHeight': '0.10',    # below: floor (free). 21 cm above it: see nav.launch.py scan_min_height
                  'Grid/MaxObstacleHeight': '0.35',  # up to robot height + margin: obstacle; above: ignored
+                 # Drop lone points (8 Dec): the L2 gives ~40 stray points per cloud in the obstacle band,
+                 # each seen in < 20 % of clouds. On 20 s of still clouds, 0.1 m / 3 neighbours kept 95 % of
+                 # the real obstacles (walls, chair bases, desk edges) and removed about half the strays.
+                 'Grid/NoiseFilteringRadius': '0.1', 'Grid/NoiseFilteringMinNeighbors': '3',
              }]),
 
         # Save the 2D map every few seconds, so the latest one survives Ctrl-C
@@ -95,13 +104,17 @@ def generate_launch_description():
     ]
 
     # RTAB-Map needs the odom -> base_link TF from RKO-LIO, which itself waits for the lidar
+    # (odom_source:=fused with the robot: /odometry/fused; otherwise RKO-LIO's /rko_lio/odom)
+    odom_kind = PythonExpression(["'fused' if '", LaunchConfiguration('odom_source', default='fused'),
+                                  "' == 'fused' and '", LaunchConfiguration('robot', default='true'),
+                                  "' == 'true' else 'odom'"])
     wait_for_odom = Node(package='p3at_real', executable='wait_for_data.py', name='wait_for_odom',
-                         arguments=['odom', '--timeout', '300'], output='screen')
+                         arguments=[odom_kind, '--timeout', '300'], output='screen')
 
     def start_slam(event, context):
         if event.returncode == 0:
             return slam_nodes
-        return [LogInfo(msg='RTAB-Map NOT started: no RKO-LIO odometry (see the wait_for_data error above)')]
+        return [LogInfo(msg='RTAB-Map NOT started: no odometry (see the wait_for_data error above)')]
 
     return LaunchDescription([
         DeclareLaunchArgument('run_dir', default_value=default_run_dir()),

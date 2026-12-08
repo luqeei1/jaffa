@@ -192,9 +192,39 @@ def test_window_evidence_picks_people_miss_or_nothing():
     empty = [{"people": [], "seen": 0, "id": k} for k in range(3)]
     kind, frame = core.window_evidence(empty)
     assert kind == "miss" and frame["id"] == 2                       # "nobody" in the last view
-    weak = {"people": core.detections_to_map([_person(2.0, 0.0, 0.5)], np.eye(4)), "seen": 1}
-    strong = {"people": core.detections_to_map([_person(2.0, 0.0, 0.9)], np.eye(4)), "seen": 1}
-    assert core.window_evidence(empty + [weak, strong, weak]) == ("people", strong)
+    weak = {"people": core.detections_to_map([_person(2.0, 0.0, 0.5)], np.eye(4)), "seen": 1, "id": "weak"}
+    strong = {"people": core.detections_to_map([_person(2.0, 0.0, 0.9)], np.eye(4)), "seen": 1, "id": "strong"}
+    kind, frame = core.window_evidence(empty + [weak, strong, weak])
+    assert kind == "people" and frame["id"] == "strong"              # view etc. from the best sighting
+    (xy, cov, conf), = frame["people"]                                # one person, seen 3 times
+    assert np.allclose(xy, (2.0, 0.0)) and conf == pytest.approx((0.5 + 0.9 + 0.5) / 3)
+
+
+def _frame(*people):
+    return {"people": core.detections_to_map([_person(x, y, c) for x, y, c in people], np.eye(4)), "seen": len(people)}
+
+
+def test_one_confident_outlier_frame_does_not_win_over_a_steady_person():
+    # 8 Dec fusion check: thermal had the person at (0.94, 0.48) in 61 % of frames, and one confident
+    # box on background depth at (1.98, -0.21) used to be the whole update
+    frames = [_frame((0.94 + 0.02 * (k % 3), 0.48, 0.6)) for k in range(12)] + [_frame((1.98, -0.21, 0.94))]
+    frames += [_frame() for _ in range(6)]
+    kind, frame = core.window_evidence(frames)
+    (xy, _, conf), = frame["people"]
+    assert kind == "people" and np.hypot(xy[0] - 0.96, xy[1] - 0.48) < 0.05 and conf == pytest.approx(0.6)
+
+
+def test_two_steady_people_are_both_kept_strongest_first():
+    frames = [_frame((1.0, 0.3, 0.9), (4.9, 0.9, 0.7)) for _ in range(8)] + [_frame((1.0, 0.3, 0.9))] * 4
+    frame = core.consistent_people(frames)
+    assert [tuple(np.round(xy, 2)) for xy, _, _ in frame["people"]] == [(1.0, 0.3), (4.9, 0.9)]
+    assert frame["fractions"] == pytest.approx([1.0, 8 / 12])
+
+
+def test_a_brief_sighting_still_counts_when_nothing_is_steady():
+    frames = [_frame() for _ in range(20)] + [_frame((3.0, -1.0, 0.8))] * 2
+    (xy, _, _), = core.consistent_people(frames)["people"]
+    assert np.allclose(xy, (3.0, -1.0))
 
 
 def test_window_evidence_box_without_depth_is_neither_a_person_nor_a_miss():

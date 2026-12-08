@@ -33,16 +33,25 @@ from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+from nav2_common.launch import RewrittenYaml
 
 # Lifecycle order as in nav2_bringup, plus the collision monitor (Nav2 does not start without it).
 LIFECYCLE_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
                    'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
 
 
+# params_file with every odom_topic (bt_navigator, controller_server, velocity_smoother) set to the
+# odom_topic argument, so Nav2 reads the odometry that owns odom -> base_link (8 Dec: it still read
+# /rko_lio/odom after odom_fusion.py took over).
+PARAMS = RewrittenYaml(source_file=LaunchConfiguration('params_file'),
+                       param_rewrites={'odom_topic': LaunchConfiguration('odom_topic')},
+                       convert_types=True)
+
+
 def nav2_node(package, executable, remappings=()):
     return Node(
         package=package, executable=executable, name=executable, output='screen',
-        parameters=[LaunchConfiguration('params_file')],
+        parameters=[PARAMS],
         remappings=list(remappings))
 
 
@@ -52,6 +61,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'params_file',
             default_value=PathJoinSubstitution([FindPackageShare('p3at_real'), 'config', 'nav2_params.yaml'])),
+        # /odometry/fused (odom_fusion.py, odometry.launch.py odom_source:=fused, the default) or
+        # /rko_lio/odom (odom_source:=lio)
+        DeclareLaunchArgument('odom_topic', default_value='/odometry/fused'),
         # Height band (m, in base_link: axle height, floor at about -0.11) that counts as an obstacle.
         # Same band as the RTAB-Map grid in slam.launch.py.
         # Lower edge 0.10 = 21 cm above the floor (3 Dec): the dome-down lidar, 1.26 m up, sees the floor at

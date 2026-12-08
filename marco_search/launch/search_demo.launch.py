@@ -18,7 +18,7 @@ What this file starts:
   thermal:=true  (default) thermal_node (OAK Thermal YOLO, distances from person_node's RealSense
                  depth), publishing /marco/thermal/detections in the colour camera frame, fused into
                  the belief map. Needs camera:=true
-  radar:=true    (default false: the LD2450 is disconnected) radar_publisher (LD2450 on USB,
+  radar:=true    (default) radar_publisher (LD2450 on USB,
                  /radar/targets) and static TF base_link -> radar_link (radar_x, radar_y, radar_z,
                  radar_yaw_deg). With sim:=true, sim_world fakes the radar
   face:=true     face_node: before "found you", the close person's face is compared with the
@@ -55,7 +55,7 @@ ARGS = [
     ("camera", "true", "start person_node"),
     ("thermal", "true", "start thermal_node (OAK Thermal; distances from person_node's depth, so needs camera)"),
     ("camera_tf", "true", "publish the camera mount TF from here"),
-    ("radar", "false", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
+    ("radar", "true", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
     ("radar_port", "", "radar serial port (empty = radar_publisher's default, the FTDI cable by id)"),
     ("radar_flip_x", "false", "true if the LD2450 is mounted upside down (mirrors left and right)"),
     ("face", "true", "check the close person's face against the reference photo before 'found you' (face_node)"),

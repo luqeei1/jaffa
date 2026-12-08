@@ -5,6 +5,7 @@
 # only once the one before it is ready. Then shows a control menu: start / pause / stop / e-stop / quit.
 #
 #   marco_search/scripts/run_demo.sh                  bring everything up, then press s to start
+#                                                     (spoken countdown, then the search; n = no countdown)
 #   marco_search/scripts/run_demo.sh --start          also start the search once everything is healthy
 #   marco_search/scripts/run_demo.sh --sim            dry run: search demo with sim_world only (NO robot stack)
 #   marco_search/scripts/run_demo.sh -- any_sound:=true   extra search_demo.launch.py arguments after --
@@ -15,8 +16,9 @@
 #
 # Phone app: the photo upload server (marco_face_detection/api.py, port 8000) runs in window 5 from the
 # start. When a new photo arrives and no round is running, Marco counts down out loud for HIDE_S
-# seconds (time to hide; search_manager's COUNTDOWN), then searches. x cancels, s starts at once.
-# PHOTO_START=0 = only s starts; PHOTO=0 = no server.
+# seconds (time to hide; search_manager's COUNTDOWN), then searches. x cancels, s skips the rest.
+# s from the menu also starts with the countdown; n starts without it. PHOTO_START=0 = only s / n
+# start; PHOTO=0 = no server.
 #
 # tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 5 photo (upload server), 8 res (resource_logger.py), 9 lidar (lidar_watch.py). Click a tab at the bottom
 # (the mouse is on) or press Ctrl-b then the number. Closing the terminal leaves everything running;
@@ -41,9 +43,8 @@ LIDAR_ROLL=${LIDAR_ROLL:-0.0297} LIDAR_PITCH=${LIDAR_PITCH:--0.0353}   # radians
 CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
 MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-180}   # mic board turned 180° (3 Dec)
-# LD2450 radar on USB (FTDI cable), into the belief map. Off by default (disconnected, 7 Dec):
-# RADAR=1 = use it.
-RADAR=${RADAR:-0}
+# LD2450 radar on USB (FTDI cable), into the belief map. RADAR=0 = run without it.
+RADAR=${RADAR:-1}
 # OAK Thermal (USB Ethernet) people into the belief map. THERMAL=0 = run without it.
 THERMAL=${THERMAL:-1}
 # Face check before "found you" (face_node, reference photo from the phone app). FACE=0 = found on
@@ -71,6 +72,13 @@ RECORD_RAW=${RECORD_RAW:-0}
 # for its scan matching in a roomier room (still robot "turned" 60-84 deg in 10 s); 2 stacked held ~1-2 deg
 # offline. LIO_STACK=1 = off (the old behaviour), 3 = more points but more smear while driving.
 LIO_STACK=${LIO_STACK:-2}
+# Odometry that owns odom -> base_link (what Nav2 and RTAB-Map build on), 8 Dec:
+#   fused = wheels for distance + the L2's IMU gyro for heading, held exactly still when the wheels are
+#           (p3at_real odom_fusion.py). RKO-LIO still runs and is logged (lio_* columns), for comparison.
+#   lio   = RKO-LIO, as before. On 8 Dec it "drove" 0.02-0.14 m/s for minutes on a robot standing still
+#           and saw forward motion while the robot turned on the spot: 45.7 m of path for 2.2 m of
+#           wheel travel, a Nav2 goal aborted after 30 recoveries.
+ODOM=${ODOM:-fused}
 NAV_NICE=${NAV_NICE:-5} SEARCH_NICE=${SEARCH_NICE:-10}
 # CPU isolation (27 Nov): SLAM alone was steady (+-0.1 m for 3 min, no scan gaps), but with Nav2, the
 # search demo and Foxglove on the same 6 cores (load 22-30) RKO-LIO fell behind (76 scan gaps in 4 min)
@@ -78,7 +86,7 @@ NAV_NICE=${NAV_NICE:-5} SEARCH_NICE=${SEARCH_NICE:-10}
 # RTAB-Map, bag) gets its own cores and everything else shares the rest. Children inherit this.
 SLAM_CPUS=${SLAM_CPUS:-0-2} OTHER_CPUS=${OTHER_CPUS:-3-5}
 
-SLAM_TIMEOUT=${SLAM_TIMEOUT:-180}     # s for the lidar to come up and RKO-LIO to initialise
+SLAM_TIMEOUT=${SLAM_TIMEOUT:-180}     # s for the lidar to come up and the odometry to start
 NAV_TIMEOUT=${NAV_TIMEOUT:-90}        # s for Nav2 to become active
 SEARCH_TIMEOUT=${SEARCH_TIMEOUT:-120} # s for every search input to report healthy
 
@@ -183,12 +191,20 @@ window() {  # window <name> <command>: run it in a new tmux window that stays op
         bash -c "$SETUP && $2; echo; echo '[$1 exited] this shell stays open'; exec bash"
 }
 
+window_exited() { tmux capture-pane -p -t "$SESSION:$1" -S -200 2>/dev/null | grep -qF "[$1 exited]"; }
 wait_for() {  # wait_for <timeout s> <label> <command...>: retry the command until it succeeds
+    # WATCH_WINDOW=<name> wait_for ...: give up at once if that tmux window's command has exited
+    # (8 Dec: SLAM died at once with "No executable found" and this waited the full 180 s)
     local timeout=$1 label=$2 t0=$SECONDS; shift 2
     printf '  ..  %s ' "$label"
     local fails=0
     until "$@" > /dev/null 2>&1; do
         if (( SECONDS - t0 > timeout )); then printf '\n'; bad "$label: not ready after ${timeout}s"; return 1; fi
+        if [[ -n ${WATCH_WINDOW:-} ]] && window_exited "$WATCH_WINDOW"; then
+            printf '\n'; bad "$label: the $WATCH_WINDOW window stopped. Its last lines:"
+            tmux capture-pane -p -t "$SESSION:$WATCH_WINDOW" -S -200 | grep -v '^\s*$' | tail -8 | sed 's/^/        /'
+            return 1
+        fi
         fails=$((fails + 1))
         if (( fails % 10 == 0 )); then printf 'd'; fresh_daemon; fi   # d = restarted the ROS 2 daemon
         printf '.'
@@ -201,10 +217,14 @@ wait_for() {  # wait_for <timeout s> <label> <command...>: retry the command unt
     printf '\n'; ok "$label ($((SECONDS - t0)) s)"
 }
 
-slam_initialised() {   # the newest run folder (made after we started) says RKO-LIO is initialised, or gave up
+slam_initialised() {   # the newest run folder (made after we started) says the odometry is up, or gave up
     local log=$RUNS/latest/console.log
-    [[ -f $log && $(stat -c %Y "$log") -ge $START_TIME ]] &&
+    [[ -f $log && $(stat -c %Y "$log") -ge $START_TIME ]] || return 1
+    if [[ $ODOM == fused ]]; then   # wheels + gyro streaming, and the lidar clouds steady
+        grep -q "/odometry/fused steady" "$log" && grep -q "/unilidar/cloud steady" "$log"
+    else
         grep -qE "Odometry map frame initialized|Cannot initialize" "$log"
+    fi
 }
 # RKO-LIO's first scan came before any IMU message: it then never initialises (no gravity alignment),
 # and the wait above used to run out after 180 s (3 Dec). Restart SLAM instead.
@@ -225,22 +245,26 @@ start_gyro_bias() {  # RKO-LIO's gyro bias estimate (rad/s, norm), from its init
     grep -o "gyro bias: .*" "$RUNS/latest/console.log" | tail -1 |
         awk '{ printf "%.3f", sqrt($3 * $3 + $4 * $4 + $5 * $5) }'
 }
-slam_still() {  # 0 if RKO-LIO's position stayed put while the robot stood still; prints the drift
-    python3 - "$RUNS/latest/trajectory.csv" "$MAX_STILL_DRIFT_M" "$MAX_STILL_TURN_DEG" "$STILL_CHECK_S" <<'PY'
+# trajectory.csv columns of the odometry in use (p3at_real run_logger.py): x, y, yaw, v
+NAV_ODOM_TOPIC=/odometry/fused; [[ $ODOM == fused ]] || NAV_ODOM_TOPIC=/rko_lio/odom   # Nav2's odom_topic
+odom_cols() { [[ $ODOM == fused ]] && echo "14,15,16,17" || echo "4,5,6,7"; }
+slam_still() {  # 0 if the odometry stayed put while the robot stood still; prints the drift
+    python3 - "$RUNS/latest/trajectory.csv" "$MAX_STILL_DRIFT_M" "$MAX_STILL_TURN_DEG" "$STILL_CHECK_S" "$(odom_cols)" <<'PY'
 import math, sys
+cx, cy, cyaw, _ = (int(c) for c in sys.argv[5].split(","))
 rows = []
 try:
     for line in open(sys.argv[1]):
         f = line.strip().split(",")
         try:
-            rows.append((float(f[4]), float(f[5]), float(f[6])))   # lio x, y, yaw
+            rows.append((float(f[cx]), float(f[cy]), float(f[cyaw])))   # odometry x, y, yaw
         except (ValueError, IndexError):
             pass
 except OSError:
     pass
 rows = rows[-int(float(sys.argv[4]) * 5):]                       # the last STILL_CHECK_S (5 Hz log)
 if len(rows) < 10:
-    print("no RKO-LIO positions logged yet"); sys.exit(0)        # nothing to judge: do not block
+    print("no odometry positions logged yet"); sys.exit(0)       # nothing to judge: do not block
 x0, y0, a0 = rows[0]
 moved = max(math.hypot(x - x0, y - y0) for x, y, _ in rows)
 turned = max(abs(math.degrees(math.atan2(math.sin(a - a0), math.cos(a - a0)))) for _, _, a in rows)
@@ -255,11 +279,19 @@ start_slam() {  # start_slam: SLAM in window 1, wait for RKO-LIO, retry if it st
         # SLAM_AUX_CPUS: the bag recorder, run_logger and teleop_receiver move to the other cores
         # (odometry.launch.py / robot.launch.py): they only record or poll, and shared SLAM's cores.
         window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL lidar_pitch:=$LIDAR_PITCH lidar_upside_down:=$LIDAR_UPSIDE_DOWN \
-lio_stack:=$LIO_STACK record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false)"
-        wait_for "$SLAM_TIMEOUT" "RKO-LIO initialised" slam_initialised || return 1
+lio_stack:=$LIO_STACK record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false) odom_source:=$ODOM"
+        WATCH_WINDOW=slam wait_for "$SLAM_TIMEOUT" "odometry ($ODOM) started" slam_initialised || return 1
         tilt=$(start_tilt_deg)
         gyro=$(start_gyro_bias)
-        if slam_init_failed; then
+        if [[ $ODOM == fused ]]; then
+            # RKO-LIO's start (tilt, gyro bias) no longer moves the robot's pose: nothing to restart for
+            ok "odometry: wheels + gyro (odom_fusion); RKO-LIO runs for comparison only"
+            sleep 2
+            if drift=$(slam_still); then
+                ok "odometry holds still ($drift)"; return 0
+            fi
+            bad "odometry moved on a still robot ($drift): are the wheels turning? Restarting SLAM ($attempt/3)"
+        elif slam_init_failed; then
             bad "RKO-LIO could not initialise (no IMU data at its first scan). Restarting SLAM ($attempt/3)"
         elif [[ -z $tilt || $tilt -gt $MAX_START_TILT_DEG ]]; then
             bad "SLAM started ${tilt:-?} deg from level (bad IMU data at start): the map would be tilted. Restarting SLAM ($attempt/3)"
@@ -307,14 +339,15 @@ read_state() {   # latest state, if search_manager sent one in the last 5 s (it 
 }
 
 slam_sane() {  # slam_sane [quiet]: 0 if SLAM's position is believable (trajectory.csv of this run)
-    python3 - "$RUNS/latest/trajectory.csv" "${1:-}" <<'PY'
+    python3 - "$RUNS/latest/trajectory.csv" "${1:-}" "$(odom_cols)" <<'PY'
 import math, sys
+cx, cy, _, cv = (int(c) for c in sys.argv[3].split(","))
 rows = []
 try:
     for line in open(sys.argv[1]):
         f = line.strip().split(",")
-        try:   # lio x, y, v (the pose Nav2 uses), wheel x, y, v (p2os, cannot run away), wheel logged?
-            rows.append(tuple(float(f[i] or 0) for i in (4, 5, 7, 9, 10, 12)) + (f[9] != "",))
+        try:   # odometry x, y, v (the pose Nav2 uses), wheel x, y, v (p2os, cannot run away), wheel logged?
+            rows.append(tuple(float(f[i] or 0) for i in (cx, cy, cv, 9, 10, 12)) + (f[9] != "",))
         except (ValueError, IndexError):
             pass
 except OSError:
@@ -405,7 +438,10 @@ except Exception:
 EOF
 }
 
-cmd()   { ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: $1}" > /dev/null && ok "sent $1"; }
+# Sent 3 times, 0.2 s apart (8 Dec): a single "ros2 topic pub --once" was lost ~2 times in 5 (the publisher
+# sees search_manager before search_manager has matched it), so s / n / x / E sometimes did nothing.
+# Every command is safe to repeat: "already running", "already searching", or the same stop/pause/reset.
+cmd()   { ros2 topic pub -w 1 -t 3 -r 5 /marco/search/command std_msgs/msg/String "{data: $1}" > /dev/null && ok "sent $1"; }
 
 FACE_DIR=$REPO/marco_face_detection
 PHOTO_FILE=$FACE_DIR/reference.jpg
@@ -462,7 +498,18 @@ watch_photo() {  # a new photo from the app: search_manager counts down out loud
         fi
     fi
 }
-estop() { ros2 topic pub -w 1 --once /estop std_msgs/msg/Bool "{data: $1}" > /dev/null && ok "e-stop $1"; }
+estop() { ros2 topic pub -w 1 -t 3 -r 5 /estop std_msgs/msg/Bool "{data: $1}" > /dev/null && ok "e-stop $1"; }
+# s: every new round starts with the spoken countdown (8 Dec: s used to send "start", which skips it, so
+# rounds started from the keyboard were silent). During the countdown s skips the rest; while paused it
+# resumes. n starts at once without the countdown. HIDE_S=0 = no countdown anywhere.
+start_round() {
+    case $(search_phase) in
+        IDLE|FOUND|"")
+            cmd countdown
+            echo "      Go and hide! Marco counts down from $HIDE_S out loud, then searches  (s = start now, x = cancel)" ;;
+        *)  cmd start ;;   # COUNTDOWN: skip the rest; PAUSED: resume; searching: "already searching"
+    esac
+}
 
 LAUNCH_ARGS="yolo_device:=$YOLO_DEVICE yolo_trt:=$([[ $YOLO_TRT == 1 ]] && echo true || echo false) cam_x:=$CAM_X cam_y:=$CAM_Y cam_z:=$CAM_Z cam_yaw_deg:=$CAM_YAW_DEG \
 cam_pitch_deg:=$CAM_PITCH_DEG mic_x:=$MIC_X mic_y:=$MIC_Y mic_z:=$MIC_Z mic_yaw_deg:=$MIC_YAW_DEG \
@@ -513,8 +560,8 @@ log '$RUNS/latest' --since $(date +%s); exec bash"
 
     if [[ $READY -eq 1 ]]; then
         bold "2/3  Nav2 (window 2)"
-        window nav "taskset -c $OTHER_CPUS nice -n $NAV_NICE ros2 launch p3at_real nav.launch.py"
-        wait_for "$NAV_TIMEOUT" "Nav2 active" nav2_active || READY=0
+        window nav "taskset -c $OTHER_CPUS nice -n $NAV_NICE ros2 launch p3at_real nav.launch.py odom_topic:=$NAV_ODOM_TOPIC"
+        WATCH_WINDOW=nav wait_for "$NAV_TIMEOUT" "Nav2 active" nav2_active || READY=0
     fi
     if [[ $READY -eq 1 ]]; then
         bold "3/3  Search demo (window 3): audio, camera, belief map, search loop, goto_point, Foxglove"
@@ -522,7 +569,7 @@ log '$RUNS/latest' --since $(date +%s); exec bash"
         SEARCH_STARTED=1
         start_state_reader
         sleep 5
-        wait_for "$SEARCH_TIMEOUT" "every search input healthy" search_healthy || { health; READY=0; }
+        WATCH_WINDOW=search wait_for "$SEARCH_TIMEOUT" "every search input healthy" search_healthy || { health; READY=0; }
         if [[ $READY -eq 1 ]]; then
             if slam_sane; then ok "SLAM position still steady with everything running"; else READY=0; fi
         fi
@@ -533,14 +580,15 @@ window events "taskset -c $OTHER_CPUS ros2 topic echo /marco/search/events std_m
 IP=$(lan_ip); IP=${IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}
 if [[ $READY -eq 1 ]]; then
     bold "READY.  Foxglove: ws://$IP:8765  (layout marco_search/foxglove/marco_simple_layout.json)"
-    [[ $AUTOSTART -eq 1 ]] && cmd start
+    [[ $AUTOSTART -eq 1 ]] && start_round
 else
     bold "NOT READY: look at the window that failed (tabs at the bottom), fix it, or press q and run again."
 fi
 
 menu() {
     echo
-    echo "  s start/resume   p pause   x stop search   r reset belief   E E-STOP   u release e-stop"
+    echo "  s start (spoken countdown, then search) / skip countdown / resume   n start now (no countdown)"
+    echo "  p pause   x stop search   r reset belief   E E-STOP   u release e-stop"
     echo "  h health   1-5 show slam/nav/search/events/photo window   q QUIT (stop everything)"
     [[ $PHOTO_START -eq 1 ]] && echo "  (a new photo from the app starts a ${HIDE_S} s spoken countdown, then the round)"
 }
@@ -549,7 +597,8 @@ LAST_STATUS=$SECONDS
 while true; do
     if read -rsn1 -t 1 key; then
         case $key in
-            s) cmd start ;;
+            s) start_round ;;
+            n) cmd start ;;
             p) cmd pause ;;
             x) cmd stop ;;
             r) cmd reset ;;

@@ -4,6 +4,7 @@ next stage when this exits, instead of guessing a delay.
 
   wait_for_data.py lidar   # /unilidar/cloud: clouds with points, no gap > 0.5 s, for 2 s
   wait_for_data.py odom    # /rko_lio/odom: messages, no gap > 0.5 s, for 2 s
+  wait_for_data.py fused   # /odometry/fused (odom_fusion.py, wheels + gyro): the same
 
 Why: after the driver resets the L2 (patch_unilidar_driver.sh) it sends IMU data at once, but no
 clouds for 15+ s. RKO-LIO started in that gap saw 13-20 s jumps between scans and failed.
@@ -17,7 +18,8 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import PointCloud2
 
-WHAT = {'lidar': ('/unilidar/cloud', PointCloud2), 'odom': ('/rko_lio/odom', Odometry)}
+WHAT = {'lidar': ('/unilidar/cloud', PointCloud2), 'odom': ('/rko_lio/odom', Odometry),
+        'fused': ('/odometry/fused', Odometry)}
 MAX_GAP = 0.5   # s between messages
 STEADY = 2.0    # s of uninterrupted messages needed
 

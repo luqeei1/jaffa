@@ -35,7 +35,7 @@ belief_node:
     miss_max_range_m: 3.5
     # Radar (LD2450 via radar_publisher, /radar/targets). Only frames from a sensing stop count; one
     # update when the stop ends. It sees every person, child or not, so it counts less than the camera.
-    radar_enabled: false            # launch sets this from radar:= (default false: LD2450 disconnected)
+    radar_enabled: true             # launch sets this from radar:= (default true)
     radar_topic: /radar/targets
     radar_min_range_m: 0.3
     radar_max_range_m: 5.0          # LD2450: 6 m on paper; targets past this are ignored
@@ -177,5 +177,6 @@ search_manager:
       scan_turn_deg: 60.0
       scan_step_m: 0.5
       free_cost_max: 60
+      fallback_cost_max: 90         # nothing <= 60 in reach (cluttered room): accept up to 90 (99 = touching)
       allow_unknown: true
       goal_search_radius_m: 1.0

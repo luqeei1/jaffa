@@ -73,6 +73,7 @@ Phone: pick photo → LET'S PLAY → upload (must contain a face) → reference.
           │
           ▼  run_demo.sh sees the new photo (only if no round is running)
    COUNTDOWN 10 s  (child hides; s = start now, x = cancel)
+                   (the s key in run_demo.sh starts here too; n = start with no countdown)
           │  sends "start": belief map reset
           ▼
  ┌─► SENSE/settle   stop, let the robot come to rest            0.8 s

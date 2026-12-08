@@ -389,11 +389,10 @@ class BeliefNode(Node):
         self.close_radar_window()
         self.close_thermal_window()
         frames, self.frames = self.frames, []
-        with_people = [f for f in frames if f["people"]]
-        if with_people:
-            best = max(with_people, key=lambda f: sum(c for _, _, c in f["people"]))
-            self.last_camera_update = best["t"]
-            self.apply_camera(best, "sense_closed")
+        if any(f["people"] for f in frames):
+            steady = core.consistent_people(frames)     # people seen over the stop, not one frame
+            self.last_camera_update = steady["t"]
+            self.apply_camera(steady, "sense_closed")
         elif frames and self.apply_misses:
             last = frames[-1]
             miss = core.camera_miss_likelihood(last["camera_xy"], last["heading"], last["h_fov"],

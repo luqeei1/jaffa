@@ -115,13 +115,61 @@ def camera_miss_likelihood(camera_xy, camera_heading, h_fov, p_detect=0.5, min_r
     return likelihood
 
 
+def consistent_people(frames, cluster_radius=0.5, min_fraction=0.15):
+    """The people one camera-like sensor kept seeing during a sensing stop, as one frame.
+
+    frames: dicts with "people" ([(xy, cov, conf)] in the map, detections_to_map) and anything else
+    (camera_xy, heading, h_fov, tf, ...), which is copied from the frame holding the strongest person.
+    People are grouped across frames like radar_tracks: each joins the nearest group within
+    cluster_radius of its running mean. A group seen in at least min_fraction of ALL frames is kept,
+    at its median position, with its mean confidence and its most confident sighting's covariance.
+    If no group is that steady, the one seen in the most frames is kept (a brief sighting still counts).
+
+    Why (8 Dec): this used to take the single frame with the highest summed confidence. In the fusion
+    check the OAK Thermal put a person at (0.94, 0.48) in 61 % of its frames, but one frame with a
+    confident box on background depth at (1.98, -0.21) won, and the belief map got that.
+    Returns a frame dict (a copy), or None if no frame has people.
+    """
+    groups = []                     # [{"sum", "n", "pts", "covs", "confs", "frames", "best"}]
+    for index, frame in enumerate(frames):
+        for xy, cov, conf in frame["people"]:
+            xy = np.asarray(xy, dtype=float)
+            best, best_d = None, cluster_radius
+            for g in groups:
+                d = float(np.hypot(*(g["sum"] / g["n"] - xy)))
+                if d <= best_d:
+                    best, best_d = g, d
+            if best is None:
+                best = {"sum": np.zeros(2), "n": 0, "pts": [], "confs": [], "frames": set(),
+                        "best": (-1.0, None, None)}
+                groups.append(best)
+            best["sum"] += xy
+            best["n"] += 1
+            best["pts"].append(xy)
+            best["confs"].append(float(conf))
+            best["frames"].add(index)
+            if conf > best["best"][0]:
+                best["best"] = (float(conf), np.asarray(cov, dtype=float), frame)
+    if not groups:
+        return None
+    steady = [g for g in groups if len(g["frames"]) >= min_fraction * len(frames)]
+    if not steady:
+        steady = [max(groups, key=lambda g: (len(g["frames"]), g["best"][0]))]
+    steady.sort(key=lambda g: -len(g["frames"]))
+    out = dict(steady[0]["best"][2])
+    out["people"] = [(np.median(np.array(g["pts"]), axis=0), g["best"][1], float(np.mean(g["confs"])))
+                     for g in steady]
+    out["fractions"] = [len(g["frames"]) / len(frames) for g in steady]
+    return out
+
+
 def window_evidence(frames):
     """What the frames one camera-like sensor sent during a sensing stop add up to.
 
     frames: dicts with "people" (detections_to_map output: positioned people in the map) and
     "seen" (how many detections passed the confidence threshold, with a position or not).
     Returns (kind, frame):
-      ("people", best)    the frame whose people have the highest summed confidence
+      ("people", frame)   the people seen consistently over the stop (consistent_people)
       ("miss", last)      nobody in any frame: "nobody here" inside the last frame's view
       ("unplaced", None)  someone was seen but never with a position (no depth for the box):
                           neither a person to place nor evidence that nobody is there
@@ -129,9 +177,8 @@ def window_evidence(frames):
     """
     if not frames:
         return "none", None
-    with_people = [f for f in frames if f["people"]]
-    if with_people:
-        return "people", max(with_people, key=lambda f: sum(c for _, _, c in f["people"]))
+    if any(f["people"] for f in frames):
+        return "people", consistent_people(frames)
     if any(f.get("seen", 0) for f in frames):
         return "unplaced", None
     return "miss", frames[-1]

@@ -1,9 +1,15 @@
 """Teleoperated odometry run on the Jetson: robot + L2 lidar + RKO-LIO + bag.
 
 Nothing drives autonomously: the robot only moves on /cmd_vel from remote_teleop.py
-(laptop -> teleop_receiver). Two estimates of the same drive are produced:
-  /rko_lio/odom   RKO-LIO, lidar + IMU   (owns the odom -> base_link TF)
-  /odom           wheel odometry from p2os (its TF is switched off)
+(laptop -> teleop_receiver). Three estimates of the same drive are produced:
+  /odometry/fused  odom_fusion.py: wheel distance + IMU gyro heading, held still when the wheels are
+                   (owns the odom -> base_link TF with odom_source:=fused, the default since 8 Dec)
+  /rko_lio/odom    RKO-LIO, lidar + IMU (owns the TF with odom_source:=lio, as before 8 Dec; with
+                   fused its TF goes to /rko_lio/tf, kept for comparison only)
+  /odom            wheel odometry from p2os (its TF is switched off)
+Why fused: on 8 Dec RKO-LIO "drove" 0.02-0.14 m/s for minutes on a robot standing still and saw
+forward motion while it turned on the spot (45.7 m of path for 2.2 m of wheel travel). See
+scripts/odom_fusion.py. robot:=false (no wheels) always uses RKO-LIO.
 The raw lidar + IMU go into the bag too, so the odometry can be re-run offline later.
 KISS-ICP (lidar only) used to run next to RKO-LIO for comparison; removed 4 Dec, RKO-LIO only.
 
@@ -74,6 +80,16 @@ def start_when_ready(waiter, actions, what):
 
 def generate_launch_description():
     run_dir = LaunchConfiguration('run_dir')
+    # odom_fusion.py owns odom -> base_link: odom_source:=fused and the robot (wheels) is there
+    fused = PythonExpression(["'", LaunchConfiguration('odom_source'), "' == 'fused' and '",
+                              LaunchConfiguration('robot'), "' == 'true'"])
+    lio_on = LaunchConfiguration('lio')
+    rko_lio_params = [
+        PathJoinSubstitution([SHARE, 'config', 'rko_lio_l2.yaml']),
+        # trajectory + config written to <run_dir>/rko_lio_run_<n>/ on shutdown
+        {'dump_results': True, 'results_dir': run_dir, 'run_name': 'rko_lio_run',
+         'lidar_topic': '/rko_lio/cloud_in'},   # through cloud_gate.py
+    ]
     # After the driver resets the L2, IMU data comes at once but clouds only after 15+ s. Odometry
     # started in that gap fails, so it starts when the clouds are steady. Keep the robot still until
     # RKO-LIO reports "Odometry map frame initialized".
@@ -84,7 +100,11 @@ def generate_launch_description():
                               description='Folder for the bag and odometry results'),
         # robot:=false = lidar + odometry only (no p2os / teleop), e.g. carrying the lidar by hand
         DeclareLaunchArgument('robot', default_value='true'),
-        DeclareLaunchArgument('lio', default_value='true'),
+        DeclareLaunchArgument('lio', default_value='true',
+                              description='run RKO-LIO (with odom_source:=fused only for comparison)'),
+        DeclareLaunchArgument('odom_source', default_value='fused',
+                              description='fused = odom_fusion.py (wheels + gyro) owns odom -> base_link; '
+                                          'lio = RKO-LIO owns it (before 8 Dec)'),
         DeclareLaunchArgument('lio_stack', default_value='2',
                               description='lidar clouds stacked per RKO-LIO input (cloud_gate.py); 1 = off'),
         DeclareLaunchArgument('record', default_value='true'),
@@ -100,6 +120,11 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(PathJoinSubstitution([SHARE, 'launch', 'lidar.launch.py'])),
         ),
 
+        # Wheels + gyro odometry: needs only /odom (p2os) and /unilidar/imu, so it does not wait for
+        # the clouds. Publishes nothing until the first wheel message.
+        Node(package='p3at_real', executable='odom_fusion.py', name='odom_fusion', output='screen',
+             condition=IfCondition(fused)),
+
         wait_for_lidar,
         start_when_ready(wait_for_lidar, what='odometry', actions=[
             # RKO-LIO's lidar input: held back until 3 s of steady IMU (it estimates gravity + gyro bias
@@ -108,16 +133,21 @@ def generate_launch_description():
             Node(package='p3at_real', executable='cloud_gate.py', name='cloud_gate', output='screen',
                  condition=IfCondition(LaunchConfiguration('lio')),
                  parameters=[{'stack': ParameterValue(LaunchConfiguration('lio_stack'), value_type=int)}]),
+            # RKO-LIO owning odom -> base_link (odom_source:=lio, or no robot)
             Node(
                 package='rko_lio', executable='online_node', name='rko_lio', output='screen',
-                condition=IfCondition(LaunchConfiguration('lio')),
+                condition=IfCondition(PythonExpression(["'", lio_on, "' == 'true' and not (", fused, ")"])),
                 respawn=True, respawn_delay=2.0,  # if it still dies, come back (new rko_lio_run_<n>)
-                parameters=[
-                    PathJoinSubstitution([SHARE, 'config', 'rko_lio_l2.yaml']),
-                    # trajectory + config written to <run_dir>/rko_lio_run_<n>/ on shutdown
-                    {'dump_results': True, 'results_dir': run_dir, 'run_name': 'rko_lio_run',
-                     'lidar_topic': '/rko_lio/cloud_in'},   # through cloud_gate.py
-                ],
+                parameters=rko_lio_params,
+            ),
+            # RKO-LIO for comparison only (odom_source:=fused): its TF goes to /rko_lio/tf, not /tf.
+            # /rko_lio/odom is still published and logged (trajectory.csv lio_* columns).
+            Node(
+                package='rko_lio', executable='online_node', name='rko_lio', output='screen',
+                condition=IfCondition(PythonExpression(["'", lio_on, "' == 'true' and (", fused, ")"])),
+                respawn=True, respawn_delay=2.0,
+                parameters=rko_lio_params,
+                remappings=[('/tf', '/rko_lio/tf')],
             ),
         ]),
 

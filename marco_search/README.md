@@ -91,10 +91,13 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
 
 - **Polo bearing.** It is applied when it arrives, if the sound started while the robot was sensing.
   The microphone pose comes from TF at the sound's own timestamp.
-- **Camera.** When the stop ends, the frame with the most confident people is applied as one update.
+- **Camera.** When the stop ends, people that stay within 0.5 m of each other across its frames count
+  as one person; each person seen in at least 15 % of the frames (or, if none is, the one seen most)
+  is applied as one update, at the median of their positions (8 Dec: it used to be the single most
+  confident frame, and one stray frame could put a person in the wrong place).
   If nobody was seen, the belief inside the camera's view is halved ("nobody here"). Without that
   step the map would keep pointing at a spot that has already been checked.
-- **Radar (LD2450, off by default: `radar:=true` / `RADAR=1 run_demo.sh`).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
+- **Radar (LD2450, on by default: `radar:=false` / `RADAR=0 run_demo.sh` to leave it out).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
   targets that stay within 0.5 m of each other across frames count as one person, and a person
   seen in at least 30 % of the frames is applied as one update (a Gaussian, 0.3 m wide). The radar
   sees every person, child or adult, so one radar person counts about 5x, less than a camera

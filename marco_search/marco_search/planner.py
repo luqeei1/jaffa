@@ -15,7 +15,9 @@ looks at how concentrated the belief is before choosing what to do:
             the child is still not seen: turn scan_turn_deg and creep scan_step_m so the camera
             sees somewhere new (only if scan_when_no_evidence).
 
-Every goal is then moved to the nearest cell the costmap says the robot can stand in.
+Every goal is then moved to the nearest cell the costmap says the robot can stand in: cost <=
+free_cost_max, or if there is none in reach (cluttered room, 8 Dec: the search stood still calling
+"Marco" for minutes with "no free cell"), the nearest cell <= fallback_cost_max.
 """
 import math
 from dataclasses import dataclass, field
@@ -38,6 +40,8 @@ class PlannerConfig:
     scan_turn_deg: float = 60.0
     scan_step_m: float = 0.5
     free_cost_max: int = 60              # OccupancyGrid costmap value (0..100) a goal may have
+    fallback_cost_max: int = 90          # ... or up to this when nothing <= free_cost_max is in reach
+                                         # (99 = the footprint would touch an obstacle). 0 = no fallback
     allow_unknown: bool = True           # nav2_params.yaml: NavFn allow_unknown: true
     goal_search_radius_m: float = 1.0
 
@@ -75,19 +79,20 @@ class Goal:
     info: dict = field(default_factory=dict)
 
 
-def _acceptable(cost, config):
+def _acceptable(cost, config, cost_max=None):
     if cost is None:
         return False                  # outside the costmap: Nav2 cannot plan there
     if cost < 0:
         return config.allow_unknown
-    return cost <= config.free_cost_max
+    return cost <= (config.free_cost_max if cost_max is None else cost_max)
 
 
-def make_free(goal_xy, robot_xy, costmap, config):
-    """Nearest acceptable point to goal_xy; falls back to points on the way back to the robot.
-    Returns (x, y, adjusted) or None if nothing acceptable was found."""
+def make_free(goal_xy, robot_xy, costmap, config, cost_max=None):
+    """Nearest acceptable point (cost <= cost_max, default free_cost_max) to goal_xy; falls back to
+    points on the way back to the robot. Returns (x, y, adjusted) or None if nothing was found."""
+    cost_max = config.free_cost_max if cost_max is None else cost_max
     gx, gy = goal_xy
-    if costmap is None or _acceptable(costmap.cost(gx, gy), config):
+    if costmap is None or _acceptable(costmap.cost(gx, gy), config, cost_max):
         return gx, gy, False
     res = costmap.resolution
     radius_cells = int(math.ceil(config.goal_search_radius_m / res))
@@ -99,7 +104,7 @@ def make_free(goal_xy, robot_xy, costmap, config):
     ii, jj = ii[inside], jj[inside]
     if ii.size:
         costs = costmap.data[jj, ii].astype(int)
-        ok = (costs >= 0) & (costs <= config.free_cost_max)
+        ok = (costs >= 0) & (costs <= cost_max)
         if config.allow_unknown:
             ok |= costs < 0
         cx = costmap.origin_x + (ii + 0.5) * res
@@ -120,7 +125,7 @@ def make_free(goal_xy, robot_xy, costmap, config):
         y = robot_xy[1] + f * (gy - robot_xy[1])
         if math.hypot(x - robot_xy[0], y - robot_xy[1]) < config.min_goal_distance_m:
             break
-        if _acceptable(costmap.cost(x, y), config):
+        if _acceptable(costmap.cost(x, y), config, cost_max):
             return x, y, True
     return None
 
@@ -199,6 +204,11 @@ def choose_goal(belief, XX, YY, robot_xy, robot_yaw, config=None, costmap=None):
     if goal is None:
         return None, dict(info, reason="no goal")
     free = make_free((goal.x, goal.y), (rx, ry), costmap, config)
+    if free is None and config.fallback_cost_max > config.free_cost_max:
+        free = make_free((goal.x, goal.y), (rx, ry), costmap, config, config.fallback_cost_max)
+        if free is not None:
+            info["near_obstacles"] = True
+            goal.reason += f" (no cell <= {config.free_cost_max} in reach: using one close to obstacles)"
     if free is None:
         return None, dict(info, reason=f"{goal.mode}: no free cell near ({goal.x:.2f}, {goal.y:.2f})")
     goal.x, goal.y, goal.adjusted = free
