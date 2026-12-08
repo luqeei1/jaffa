@@ -2,6 +2,10 @@
 # Same robot setup as nav2_params.yaml (frames, /scan costmaps, RTAB-Map /map, collision monitor,
 # speed limits matching cmd_vel_mux); only the path follower differs (MPPI instead of RPP).
 # Frames: map (RTAB-Map) -> odom (RKO-LIO) -> base_link. use_sim_time is false: real robot.
+#
+# Merged file: robot setup from the previous nav2_mppi_params.yaml (footprint, costmaps,
+# collision monitor timeouts measured on the robot); FollowPath = MPPI tuned in Gazebo
+# (configuration B, from nav2_params_mppi.yaml), adapted to this robot's limits.
 
 bt_navigator:
   ros__parameters:
@@ -31,13 +35,14 @@ bt_navigator_navigate_through_poses_rclcpp_node:
   ros__parameters: {use_sim_time: false}
 bt_navigator_navigate_to_pose_rclcpp_node:
   ros__parameters: {use_sim_time: false}
+
 controller_server:
   ros__parameters:
     use_sim_time: false
     odom_topic: /rko_lio/odom
-    controller_frequency: 10.0
+    controller_frequency: 10.0          # Jetson CPU is shared with RTAB-Map + RKO-LIO
     min_x_velocity_threshold: 0.001
-    min_y_velocity_threshold: 0.5
+    min_y_velocity_threshold: 0.001     # differential/skid-steer: no lateral motion
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.3
     progress_checker_plugin: progress_checker
@@ -46,21 +51,82 @@ controller_server:
     progress_checker: {plugin: 'nav2_controller::SimpleProgressChecker', required_movement_radius: 0.5, movement_time_allowance: 10.0}
     general_goal_checker: {stateful: true, plugin: 'nav2_controller::SimpleGoalChecker', xy_goal_tolerance: 0.27,
       yaw_goal_tolerance: 0.25}
+    # MPPI: samples batch_size trajectories over time_steps * model_dt seconds and picks a
+    # cost-weighted average. Limits match velocity_smoother and cmd_vel_mux (0.3 m/s, 0.6 rad/s).
     FollowPath:
-      plugin: nav2_mppi_controller::MPPIController
-      motion_model: DiffDrive
-      time_steps: 30
-      model_dt: 0.1
-      batch_size: 500
-      vx_std: 0.15
-      wz_std: 0.4
-      vx_max: 0.25
-      vx_min: 0.0
-      wz_max: 0.6
+      plugin: "nav2_mppi_controller::MPPIController"
+      motion_model: "DiffDrive"
+      time_steps: 30                  # 3 s horizon. Gazebo config B used 40; raise only if no
+                                      # "Control loop missed its desired rate" on the Jetson
+      model_dt: 0.1                   # must equal 1 / controller_frequency (10 Hz)
+      batch_size: 500                 # Gazebo config B used 1000; Jetson CPU is shared
       iteration_count: 1
-      visualize: false
-      critics: [ConstraintCritic, ObstaclesCritic, GoalCritic, GoalAngleCritic, PathAlignCritic, PathFollowCritic,
-        PathAngleCritic, PreferForwardCritic]
+      vx_std: 0.15
+      wz_std: 0.3                     # scaled with wz_max (0.4 for 1.0 rad/s in Gazebo)
+      vx_max: 0.25                    # tested in Gazebo; <= 0.3 (smoother + mux cap)
+      vx_min: 0.0                     # no reversing: collision_monitor zones are front-only
+      wz_max: 0.6                     # = velocity_smoother and cmd_vel_mux angular limit
+      temperature: 0.3
+      gamma: 0.015
+      prune_distance: 1.7
+      transform_tolerance: 0.3        # same as the costmaps here
+      retry_attempt_limit: 1
+      visualize: false                # true publishes /trajectories for RViz (costs CPU)
+      critics: ["ConstraintCritic", "ObstaclesCritic", "GoalCritic", "GoalAngleCritic",
+                "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic"]
+      ConstraintCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 4.0
+      GoalCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 1.4
+      GoalAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0
+        threshold_to_consider: 0.5
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      ObstaclesCritic:
+        enabled: true
+        cost_power: 1
+        repulsion_weight: 1.5
+        critical_weight: 20.0
+        consider_footprint: true      # this file uses a rectangular footprint
+        collision_cost: 10000.0
+        collision_margin_distance: 0.1
+        near_goal_distance: 0.5
+        inflation_radius: 0.55        # = inflation_layer of the local costmap below
+        cost_scaling_factor: 3.0      # = inflation_layer of the local costmap below
+      PathAlignCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 6.0              # config B (A: 14.0): lets MPPI cut NavFn's corners
+        max_path_occupancy_ratio: 0.05
+        trajectory_point_step: 3
+        threshold_to_consider: 0.5
+        offset_from_furthest: 20
+        use_path_orientations: false
+      PathFollowCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 3.0              # config B (A: 5.0)
+        offset_from_furthest: 5
+        threshold_to_consider: 1.4
+      PathAngleCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 2.0
+        offset_from_furthest: 4
+        threshold_to_consider: 0.5
+        max_angle_to_furthest: 1.4    # config B (A: 1.0): turn while moving, no stop-and-turn
+
 local_costmap:
   local_costmap:
     ros__parameters:
@@ -85,6 +151,7 @@ local_costmap:
         observation_sources: scan
         scan: {topic: /scan, data_type: LaserScan, marking: true, clearing: true, max_obstacle_height: 2.0, obstacle_max_range: 3.5,
           obstacle_min_range: 0.0, raytrace_max_range: 4.0, raytrace_min_range: 0.0}
+
 global_costmap:
   global_costmap:
     ros__parameters:
@@ -109,17 +176,20 @@ global_costmap:
         observation_sources: scan
         scan: {topic: /scan, data_type: LaserScan, marking: true, clearing: true, max_obstacle_height: 2.0, obstacle_max_range: 3.5,
           obstacle_min_range: 0.0, raytrace_max_range: 4.0, raytrace_min_range: 0.0}
+
 planner_server:
   ros__parameters:
     expected_planner_frequency: 20.0
     use_sim_time: false
     planner_plugins: [GridBased]
     GridBased: {plugin: nav2_navfn_planner/NavfnPlanner, tolerance: 0.5, use_astar: false, allow_unknown: true}
+
 smoother_server:
   ros__parameters:
     use_sim_time: false
     smoother_plugins: [simple_smoother]
     simple_smoother: {plugin: 'nav2_smoother::SimpleSmoother', tolerance: 1.0e-10, max_its: 1000, do_refinement: true}
+
 behavior_server:
   ros__parameters:
     costmap_topic: local_costmap/costmap_raw
@@ -139,6 +209,7 @@ behavior_server:
     max_rotational_vel: 0.6
     min_rotational_vel: 0.3
     rotational_acc_lim: 1.5
+
 waypoint_follower:
   ros__parameters:
     use_sim_time: false
@@ -146,6 +217,7 @@ waypoint_follower:
     stop_on_failure: false
     waypoint_task_executor_plugin: wait_at_waypoint
     wait_at_waypoint: {plugin: 'nav2_waypoint_follower::WaitAtWaypoint', enabled: true, waypoint_pause_duration: 200}
+
 velocity_smoother:
   ros__parameters:
     use_sim_time: false
