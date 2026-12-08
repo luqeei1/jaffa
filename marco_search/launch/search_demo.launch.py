@@ -15,17 +15,18 @@ What this file starts:
                  static TF base_link -> mic_array_link (mic_x, mic_y, mic_z, mic_yaw_deg)
   camera:=true   person_node (RealSense + YOLO, or a simulated person with sim:=true)
   camera_tf:=true  static TF base_link -> camera_link -> camera_color_optical_frame
-  thermal:=true  thermal_node (OAK Thermal YOLO, distances from person_node's RealSense depth),
-                 publishing /marco/thermal/detections in the colour camera frame, fused into the
-                 belief map. Needs camera:=true
-  radar:=true    radar_publisher (LD2450 on USB, /radar/targets) and static TF base_link -> radar_link
-                 (radar_x, radar_y, radar_z, radar_yaw_deg). With sim:=true, sim_world fakes the radar
+  thermal:=true  (default) thermal_node (OAK Thermal YOLO, distances from person_node's RealSense
+                 depth), publishing /marco/thermal/detections in the colour camera frame, fused into
+                 the belief map. Needs camera:=true
+  radar:=true    (default false: the LD2450 is disconnected) radar_publisher (LD2450 on USB,
+                 /radar/targets) and static TF base_link -> radar_link (radar_x, radar_y, radar_z,
+                 radar_yaw_deg). With sim:=true, sim_world fakes the radar
   face:=true     face_node: before "found you", the close person's face is compared with the
                  reference photo from the phone app (marco_face_detection/reference.jpg). No match in
                  search.face_attempts checks = not the child, search on. Runs on
                  marco_face_detection/face_env's Python (DeepFace). face:=false = found on any person
-  belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections + radar targets
-                 (+ thermal people with thermal:=true)
+  belief_node    Sid's belief map (sensor_fusion) on Polo bearings + camera detections + thermal
+                 people (+ radar targets with radar:=true)
   search_manager the stop / call Marco / sense / plan / drive loop
   goto:=true     p3at_real goto_point.py --listen: turns /goto/goal into Nav2 goals
   foxglove:=true foxglove_bridge on ws://<robot>:8765 (if installed); open
@@ -52,14 +53,15 @@ ARGS = [
     ("autostart", "false", "true = start searching as soon as TF and the belief map are up"),
     ("audio", "true", "start marco_audio (ears + voice)"),
     ("camera", "true", "start person_node"),
-    ("thermal", "false", "start thermal_node (OAK Thermal; distances from person_node's depth, so needs camera)"),
+    ("thermal", "true", "start thermal_node (OAK Thermal; distances from person_node's depth, so needs camera)"),
     ("camera_tf", "true", "publish the camera mount TF from here"),
-    ("radar", "true", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
+    ("radar", "false", "start radar_publisher (LD2450) and feed /radar/targets into the belief map"),
     ("radar_port", "", "radar serial port (empty = radar_publisher's default, the FTDI cable by id)"),
     ("radar_flip_x", "false", "true if the LD2450 is mounted upside down (mirrors left and right)"),
     ("face", "true", "check the close person's face against the reference photo before 'found you' (face_node)"),
     ("face_python", "auto", "face_node interpreter: auto = <repo>/marco_face_detection/face_env/bin/python if it "
      "exists (it has deepface), system = ROS's python3, or a path"),
+    ("countdown_s", "", "hiding time after a photo / 'countdown' command, seconds (empty = params file, 10)"),
     ("face_threshold", "", "face_node: match = face distance <= this (empty = params file, 0.50)"),
     ("goto", "true", "start p3at_real goto_point.py --listen"),
     ("foxglove", "true", "start foxglove_bridge if it is installed"),
@@ -284,7 +286,10 @@ def _setup(context):
                     output="screen", parameters=[params, {"autostart": _flag(context, "autostart"),
                                                           "accept_unclassified": _flag(context, "any_sound"),
                                                           "thermal_expected": thermal,
-                                                          "search.face_check": face}]))
+                                                          "radar_expected": radar,
+                                                          "search.face_check": face,
+                                                          **({"search.countdown_s": _number(context, "countdown_s")}
+                                                             if _text(context, "countdown_s") else {})}]))
 
     # ---- navigation interface -----------------------------------------------------------------
     if not sim and _flag(context, "goto"):

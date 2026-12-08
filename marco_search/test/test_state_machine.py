@@ -331,3 +331,82 @@ def test_rejected_person_gets_another_check_after_reject_forget_s():
     assert m.active_rejections() == []
     close_person(m, t + 62.2)
     assert m.state == VERIFY                          # checked again
+
+
+# ---- countdown before a round, and Marco asking for the face ---------------------------------
+from marco_search.state_machine import COUNTDOWN  # noqa: E402
+
+
+def says(actions):
+    return [d["clip"] for k, d in actions if k == "say"]
+
+
+def test_countdown_counts_out_loud_then_starts_the_round():
+    m = machine(countdown_s=10.0, countdown_clip="countdown")
+    a = m.command("countdown", 0.0)
+    assert m.state == COUNTDOWN and says(a) == ["countdown"] and "reset_belief" not in kinds(a)
+    m.on_speech(True, 0.1)
+    m.tick(5.0, (0, 0, 0))
+    assert m.state == COUNTDOWN and m.snapshot(5.0)["countdown_left_s"] == 5.0
+    m.close_count = 0
+    m.on_person(True, 1.0, 0.9, 6.0)                 # people in view while hiding are not "found"
+    m.on_person(True, 1.0, 0.9, 6.2)
+    m.tick(10.5, (0, 0, 0))
+    assert m.state == COUNTDOWN                     # still saying "ready or not, here I come"
+    m.on_speech(False, 12.5)
+    a = m.tick(12.6, (0, 0, 0))
+    assert m.state == SETTLE and kinds(a) == ["reset_belief"] and "hiding time is up" in m.reason
+
+
+def test_countdown_does_not_wait_forever_for_speech():
+    m = machine(countdown_s=10.0, countdown_clip="countdown", countdown_speech_max_s=5.0)
+    m.command("countdown", 0.0)
+    m.on_speech(True, 0.1)                           # speech_node never says it finished
+    m.tick(14.9, (0, 0, 0))
+    assert m.state == COUNTDOWN
+    m.tick(15.0, (0, 0, 0))
+    assert m.state == SETTLE
+
+
+def test_countdown_start_skips_stop_and_estop_cancel():
+    m = machine()
+    m.command("countdown", 0.0)
+    a = m.command("start", 3.0)
+    assert m.state == SETTLE and "reset_belief" in kinds(a)
+    m.command("countdown", 4.0)
+    assert m.state == SETTLE                         # a round is running: ignored
+    m = machine()
+    m.command("countdown", 0.0)
+    m.command("stop", 1.0)
+    assert m.state == IDLE and "countdown cancelled" in m.reason
+    m.command("countdown", 2.0)
+    m.on_mux("estop", 3.0)
+    assert m.state == IDLE and "e-stop" in m.reason
+    m.command("countdown", 4.0)
+    assert m.state == IDLE                           # e-stop still engaged
+
+
+def test_zero_countdown_starts_at_once():
+    m = machine(countdown_s=0.0)
+    a = m.command("countdown", 0.0)
+    assert m.state == SETTLE and "reset_belief" in kinds(a)
+
+
+def test_face_check_asks_for_the_face_and_asks_again():
+    m = machine(face_check=True, face_attempts=15, face_prompt_clip="show_face",
+                face_reprompt_clip="look_at_me", face_prompt_every=3)
+    t = run_to_move(m)
+    a = close_person(m, t + 1)
+    assert m.state == VERIFY and says(a) == ["show_face"]
+    m.on_speech(True, t + 1.3)
+    m.on_face(False, 0, None, t + 2)                 # Marco still asking: does not count
+    m.on_face(False, 1, 0.8, t + 2.5)
+    assert m.face_tries == 0
+    m.on_speech(False, t + 5.5)
+    said = []
+    for i in range(3):                               # three checks with nobody facing the camera
+        said += says(m.on_face(False, 0, None, t + 6 + i * 0.5))
+    assert m.face_tries == 3 and said == ["look_at_me"]
+    m.on_speech(True, t + 7.6)
+    a = m.on_face(True, 1, 0.3, t + 8)               # a match counts even while Marco speaks
+    assert m.state == FOUND

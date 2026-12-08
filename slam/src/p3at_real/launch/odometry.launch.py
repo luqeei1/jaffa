@@ -39,6 +39,7 @@ RECORD_TOPICS = [
     '/marco/search/state', '/marco/search/phase', '/marco/search/events', '/marco/search/goal',
     '/marco/search/sensing', '/marco/belief/grid', '/marco/belief/estimate', '/marco/belief/summary',
     '/marco/speech/say', '/marco/speech/active', '/diagnostics',
+    '/marco/search/command', '/marco/face/active', '/marco/face/result',   # starts, face checks
 ]
 RAW_TOPICS = ['/unilidar/cloud', '/unilidar/imu']
 # record_raw:=false: everything above but the raw lidar cloud and IMU. Recording those costs the

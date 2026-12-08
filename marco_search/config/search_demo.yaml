@@ -35,7 +35,7 @@ belief_node:
     miss_max_range_m: 3.5
     # Radar (LD2450 via radar_publisher, /radar/targets). Only frames from a sensing stop count; one
     # update when the stop ends. It sees every person, child or not, so it counts less than the camera.
-    radar_enabled: true             # launch sets this from radar:=
+    radar_enabled: false            # launch sets this from radar:= (default false: LD2450 disconnected)
     radar_topic: /radar/targets
     radar_min_range_m: 0.3
     radar_max_range_m: 5.0          # LD2450: 6 m on paper; targets past this are ignored
@@ -153,6 +153,16 @@ search_manager:
       reject_radius_m: 1.0          # a person whose face failed is not checked again within this ...
       reject_forget_s: 60.0         # ... for this long: then they get another check (face turned away?)
       wrong_person_clip: ""         # a speech_node clip to say after a failed check ("" = say nothing)
+      face_prompt_clip: show_face   # "I found someone! Look at me so I can see your face." (VERIFY starts)
+      face_reprompt_clip: look_at_me  # "Look at me, please!" ...
+      face_prompt_every: 6          # ... after 6 checks in a row with no face (~3 s). While Marco speaks
+                                    # only a match counts, so the person has time to turn round
+      # Hiding time: run_demo.sh sends "countdown" when the phone app uploads a photo. Marco counts
+      # "ten ... one, ready or not, here I come!" (marco_audio/clips/countdown.wav, 12.5 s) and the
+      # round starts when the clip ends. "start" skips the countdown, "stop" cancels it.
+      countdown_s: 10.0
+      countdown_clip: countdown
+      countdown_speech_max_s: 5.0   # wait at most this long past countdown_s for the clip to end
     planner:
       min_peak_ratio: 3.0
       localised_radius_m: 0.75

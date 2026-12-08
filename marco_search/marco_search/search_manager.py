@@ -21,10 +21,12 @@ Talks to:
   face        /marco/face/active (Bool, latched): true while a face check runs; /marco/face/result
               (String JSON) from face_node, one per check; /marco/belief/not_here (PointStamped,
               map) after a face that did not match, so the belief map stops pointing at them
-  operator    /marco/search/command (String): start | stop | pause | reset
+  operator    /marco/search/command (String): start | countdown | stop | pause | reset
+              (countdown = hiding time, counted out loud, then start; run_demo.sh sends it when the
+              phone app uploads a photo)
 
 Shows what it is doing on (all for Foxglove):
-  /marco/search/phase   String, latched: IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update,
+  /marco/search/phase   String, latched: IDLE, COUNTDOWN, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update,
                         MOVE, VERIFY/face, FOUND, PAUSED   (State Transitions panel)
   /marco/search/state   String JSON, latched: phase, reason, cycle, goal, last plan, health of
                         every input (TF, belief, camera, audio, speech, goto_point, Nav2 costmap)
@@ -74,6 +76,7 @@ class SearchManager(Node):
         self.base_frame = p("base_frame", "base_link")
         self.autostart = p("autostart", False)
         self.thermal_expected = p("thermal_expected", False)   # launch: thermal_node was started
+        self.radar_expected = p("radar_expected", False)       # launch: radar:=true
         self.use_costmap = p("use_costmap", True)
         self.accept_unclassified = p("accept_unclassified", False)   # any_sound:=true: any sound = Polo
         self.search_cfg = declare_dataclass(self, "search", SearchConfig)
@@ -406,8 +409,9 @@ class SearchManager(Node):
         cam = h["camera_frame_age_s"]
         health("person_node", h["person_node"], "running" + ("" if cam is None else f", last frame {cam} s ago"),
                "not running: no camera evidence and no 'found'", WARN)
-        health("radar_publisher", h["radar_publisher"], "running",
-               "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
+        if self.radar_expected or h["radar_publisher"]:
+            health("radar_publisher", h["radar_publisher"], "running",
+                   "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
         if self.search_cfg.face_check:
             health("face_node", h["face_node"], "running",
                    "not running: a close person is found WITHOUT a face check" if self.search_cfg.face_unavailable_found

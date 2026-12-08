@@ -1,6 +1,9 @@
 """The search loop as a state machine: events and time in, actions out. No ROS imports.
 
-    IDLE --start--> SENSE ------------------------------------------> MOVE --+
+    IDLE --countdown--> COUNTDOWN (say the countdown clip, wait countdown_s and for the clip to end)
+         --start-----------------------+
+                                       v
+                     SENSE ------------------------------------------> MOVE --+
                      settle: cancel the goal, let the robot stop             |
                      call:   camera on, say "Marco", wait for the clip to end|
                      listen: hear "Polo" (+ keyword-spotter delay)           |
@@ -12,9 +15,15 @@
                (with face_check: -> VERIFY first, see below)
                e-stop -> PAUSED (start resumes, once the e-stop is released)
 
-    VERIFY (face_check on): the robot stays still and face_node compares the faces in the camera with
-           the reference photo (marco_face_detection/reference.jpg, uploaded from the phone app),
-           one attempt at a time. face_matches_needed matching attempts -> FOUND ("found you").
+    COUNTDOWN: hiding time after the phone app's photo (run_demo.sh sends "countdown"). The robot
+           stands still and counts out loud (countdown_clip). "start" skips the rest, "stop" or the
+           e-stop cancels it. When it ends the round starts (belief map reset, SETTLE).
+
+    VERIFY (face_check on): the robot stays still, asks the person to look at it (face_prompt_clip)
+           and face_node compares the faces in the camera with the reference photo
+           (marco_face_detection/reference.jpg, uploaded from the phone app), one attempt at a time.
+           While Marco is speaking only a match counts (the person is still turning round), and
+           after face_prompt_every checks in a row with no face he asks again (face_reprompt_clip). face_matches_needed matching attempts -> FOUND ("found you").
            face_attempts attempts without that (no face in view counts as an attempt) -> this person
            is not the one: their spot is remembered (no face check for people within reject_radius_m
            of it for reject_forget_s, and belief_node is told "not here"), then back to SETTLE.
@@ -27,12 +36,12 @@ both return the actions to carry out, in order:
 """
 from dataclasses import dataclass
 
-IDLE, SETTLE, CALL, LISTEN, UPDATE, MOVE, VERIFY, FOUND, PAUSED = (
-    "IDLE", "SETTLE", "CALL", "LISTEN", "UPDATE", "MOVE", "VERIFY", "FOUND", "PAUSED")
+IDLE, COUNTDOWN, SETTLE, CALL, LISTEN, UPDATE, MOVE, VERIFY, FOUND, PAUSED = (
+    "IDLE", "COUNTDOWN", "SETTLE", "CALL", "LISTEN", "UPDATE", "MOVE", "VERIFY", "FOUND", "PAUSED")
 SENSING = (SETTLE, CALL, LISTEN, UPDATE)
 RUNNING = SENSING + (MOVE,)
 ACTIVE = RUNNING + (VERIFY,)             # a round in progress (the e-stop pauses these)
-PHASE = {IDLE: "IDLE", SETTLE: "SENSE/settle", CALL: "SENSE/call", LISTEN: "SENSE/listen",
+PHASE = {IDLE: "IDLE", COUNTDOWN: "COUNTDOWN", SETTLE: "SENSE/settle", CALL: "SENSE/call", LISTEN: "SENSE/listen",
          UPDATE: "SENSE/update", MOVE: "MOVE", VERIFY: "VERIFY/face", FOUND: "FOUND", PAUSED: "PAUSED"}
 
 
@@ -68,6 +77,13 @@ class SearchConfig:
     reject_radius_m: float = 1.0        # a rejected person: no face check within this of their spot ...
     reject_forget_s: float = 60.0       # ... for this long (0 = for the rest of the round)
     wrong_person_clip: str = ""         # said after a failed face check ("" = say nothing)
+    face_prompt_clip: str = ""          # said when a face check starts, e.g. "look at me" ("" = nothing)
+    face_reprompt_clip: str = ""        # said again after face_prompt_every checks with no face ("" = nothing)
+    face_prompt_every: int = 6          # checks in a row with no face before asking again (0 = never)
+    # Hiding time before a round ("countdown" command, sent by run_demo.sh when a photo arrives)
+    countdown_s: float = 10.0           # at least this long (0 = start at once)
+    countdown_clip: str = ""            # said at the start of the countdown ("" = silent)
+    countdown_speech_max_s: float = 5.0  # ... and the round waits for that clip to end, at most this longer
 
 
 class SearchMachine:
@@ -99,6 +115,7 @@ class SearchMachine:
         self.face_matches = 0
         self.face_best = None            # smallest face distance seen in this check (lower = more alike)
         self.face_answered = False
+        self.no_face_streak = 0          # face checks in a row with no face in view
         self.rejected = []               # (x, y, when) of people whose face did not match, this round
         self.now = 0.0                   # time of the last event or tick
         self._out = []
@@ -147,12 +164,29 @@ class SearchMachine:
         elif state == VERIFY:
             self._emit("sensing", on=False)
             self.face_tries, self.face_matches, self.face_best, self.face_answered = 0, 0, None, False
+            self.no_face_streak = 0
             self._emit("face", on=True)
+            if self.cfg.face_prompt_clip:
+                self._say(self.cfg.face_prompt_clip)
+        elif state == COUNTDOWN:
+            self._emit("sensing", on=False)
+            if self.cfg.countdown_clip:
+                self._say(self.cfg.countdown_clip)
         elif state == FOUND:
             self._emit("sensing", on=False)
             self._emit("say", clip=self.cfg.found_clip)
         elif state in (IDLE, PAUSED):
             self._emit("sensing", on=False)
+
+    def _say(self, clip):
+        self._emit("say", clip=clip)     # speech_active follows speech_node's /marco/speech/active
+
+    def _begin_round(self, now, reason):
+        self.cycle, self.failures, self.found = 0, 0, None
+        self.rejected, self.candidate = [], None
+        if self.cfg.reset_belief_on_start:
+            self._emit("reset_belief")
+        self._go(SETTLE, now, reason)
 
     def _fail(self, now, reason):
         self.failures += 1
@@ -168,25 +202,36 @@ class SearchMachine:
             if self.estop:
                 self._log("cannot start: the e-stop is engaged (release it first)", "warn")
             elif self.state in (IDLE, FOUND):
-                self.cycle, self.failures, self.found = 0, 0, None
-                self.rejected, self.candidate = [], None
-                if self.cfg.reset_belief_on_start:
-                    self._emit("reset_belief")
-                self._go(SETTLE, now, "round started")
+                self._begin_round(now, "round started")
+            elif self.state == COUNTDOWN:
+                self._begin_round(now, "countdown skipped by the operator: round started")
             elif self.state == PAUSED:
                 self.failures = 0
                 self._go(SETTLE, now, "resumed")
             else:
                 self._log("already searching")
+        elif cmd == "countdown":
+            if self.estop:
+                self._log("cannot start the countdown: the e-stop is engaged (release it first)", "warn")
+            elif self.state in (IDLE, FOUND):
+                if self.cfg.countdown_s > 0:
+                    self._go(COUNTDOWN, now, f"hiding time: counting for {self.cfg.countdown_s:g} s")
+                else:
+                    self._begin_round(now, "round started (no countdown)")
+            elif self.state == COUNTDOWN:
+                self._log("the countdown is already running")
+            else:
+                self._log("a round is running: countdown ignored (stop it first)")
         elif cmd == "stop":
-            self._go(IDLE, now, "stopped by the operator")
+            self._go(IDLE, now, "countdown cancelled by the operator" if self.state == COUNTDOWN
+                     else "stopped by the operator")
         elif cmd == "pause":
             self._go(PAUSED, now, "paused by the operator")
         elif cmd == "reset":
             self._emit("reset_belief")
             self._log("belief map reset by the operator")
         else:
-            self._log(f"unknown command '{cmd}' (start, stop, pause, reset)", "warn")
+            self._log(f"unknown command '{cmd}' (start, countdown, stop, pause, reset)", "warn")
         return self._flush()
 
     def on_speech(self, active, now):
@@ -256,11 +301,14 @@ class SearchMachine:
             return self._flush()
         c = self.cfg
         self.face_answered = True
+        if self.speech_active and not match:
+            return self._flush()             # Marco is still asking: they may not have turned yet
         self.face_tries += 1
         if distance is not None:
             self.face_best = distance if self.face_best is None else min(self.face_best, distance)
         if match:
             self.face_matches += 1
+        self.no_face_streak = 0 if faces else self.no_face_streak + 1
         what = ("no face in view" if not faces else
                 f"{faces} face(s), closest distance {'?' if distance is None else f'{distance:.2f}'}: "
                 f"{'MATCH' if match else 'no match'}")
@@ -273,6 +321,10 @@ class SearchMachine:
                                  f"check {self.face_tries}): found you!")
         elif self.face_tries >= c.face_attempts:
             self._reject(now, f"no face match in {self.face_tries} checks")
+        elif c.face_reprompt_clip and c.face_prompt_every > 0 and self.no_face_streak >= c.face_prompt_every:
+            self.no_face_streak = 0
+            self._log(f"no face in {c.face_prompt_every} checks: asking again")
+            self._say(c.face_reprompt_clip)
         return self._flush()
 
     def _reject(self, now, why):
@@ -316,6 +368,8 @@ class SearchMachine:
                 self.estop = True
                 if self.state in ACTIVE:
                     self._go(PAUSED, now, "e-stop engaged")
+                elif self.state == COUNTDOWN:
+                    self._go(IDLE, now, "e-stop engaged: countdown cancelled")
         elif self.estop:
             self.estop = False
             self._log("e-stop released" + (": send 'start' to resume" if self.state == PAUSED else ""))
@@ -326,7 +380,12 @@ class SearchMachine:
         """robot_pose: (x, y, yaw) in the map frame, or None if TF is not available."""
         c = self.cfg
         self.now = now
-        if self.state == SETTLE and now >= self.settle_until:
+        if self.state == COUNTDOWN:
+            waited = now - self.since
+            if waited >= c.countdown_s and (not self.speech_active
+                                            or waited >= c.countdown_s + c.countdown_speech_max_s):
+                self._begin_round(now, "hiding time is up: round started")
+        elif self.state == SETTLE and now >= self.settle_until:
             self._go(CALL, now, f"cycle {self.cycle + 1}: " + ("calling Marco" if c.call_marco else "looking"))
             if not c.call_marco:
                 self._go(LISTEN, now, "camera on")
@@ -391,6 +450,8 @@ class SearchMachine:
         return {
             "state": self.state, "phase": PHASE[self.state], "reason": self.reason,
             "cycle": self.cycle, "in_state_s": round(now - self.since, 1),
+            "countdown_left_s": (round(max(0.0, self.cfg.countdown_s - (now - self.since)), 1)
+                                 if self.state == COUNTDOWN else None),
             "marco_calls": self.calls, "best_polo": self.best_polo,
             "goal": None if self.goal is None else {
                 "xy": [round(self.goal.x, 2), round(self.goal.y, 2)], "mode": self.goal.mode,

@@ -1,7 +1,7 @@
 # marco_search: the integration demo loop
 
 This package joins the sensor stack to the navigation stack. Marco stops at least every 10 s, calls
-"Marco", looks with the RGB-D camera, watches with the LD2450 radar and listens for "Polo". He then updates the belief map of
+"Marco", looks with the RGB-D camera and the OAK Thermal camera and listens for "Polo". He then updates the belief map of
 where the child is, picks the next point to drive to and sends it to Nav2. He stops when the camera
 sees a person close in front of him and says "found you".
 
@@ -17,9 +17,9 @@ flowchart LR
     cam(["RealSense"]) --> person["person_node<br/>YOLO + depth"]
     audio -->|"/marco/audio/sound_event<br/>Polo bearing"| belief["belief_node<br/>Sid's BeliefMapFilter"]
     person -->|"/marco/person/detections"| belief
-    radar(["LD2450 radar<br/>(USB)"]) --> rpub["radar_publisher"]
-    rpub -->|"/radar/targets"| belief
-    therm(["OAK Thermal<br/>(USB Ethernet)"]) --> tnode["thermal_node<br/>(thermal:=true)"]
+    radar(["LD2450 radar<br/>(USB, radar:=true)"]) -.-> rpub["radar_publisher"]
+    rpub -.->|"/radar/targets"| belief
+    therm(["OAK Thermal<br/>(USB Ethernet)"]) --> tnode["thermal_node"]
     person -.->|"/marco/person/depth"| tnode
     tnode -->|"/marco/thermal/detections"| belief
     slam["SLAM: RTAB-Map + RKO-LIO<br/>TF map → base_link"] -.->|TF at each<br/>measurement's time| belief
@@ -46,8 +46,10 @@ below), and a matching face gives `FOUND`. An e-stop gives `PAUSED`.
 
 ## Face check before "found you"
 
-With `face:=true` (the default), a close person is not found straight away. The robot stays still
-and `face_node` compares their face with the reference photo. The phone app uploads that photo to
+With `face:=true` (the default), a close person is not found straight away. The robot stays still,
+says "I found someone! Look at me so I can see your face." (`search.face_prompt_clip`) and
+`face_node` compares their face with the reference photo. While Marco is speaking only a match
+counts; after 6 checks in a row with no face he says "Look at me, please!" (`face_reprompt_clip`). The phone app uploads that photo to
 `marco_face_detection/api.py`, which saves it as `marco_face_detection/reference.jpg`.
 
 | Result | What happens |
@@ -64,11 +66,22 @@ new one between rounds, no restart needed. The method is `face_detection.py`'s (
 OpenCV face detector, cosine distance). The reference's embedding is worked out once instead of on
 every check.
 
-Before a round, start the photo upload server (the phone must be on the same Wi-Fi as the Jetson):
+`scripts/run_demo.sh` starts the photo upload server itself (tmux window 5, port 8000). The phone must
+be on the same Wi-Fi as the Jetson, at the address built into the APK (`API_URL` in
+`marco_expo/face_detection/marco/App.tsx`); the script warns if the Jetson's address differs. When a
+new photo arrives and no round is running, it sends `countdown`: `search_manager` goes to `COUNTDOWN`
+and Marco counts out loud ("Ten ... One, ready or not, here I come!", `marco_audio/clips/countdown.wav`),
+then the round starts. `HIDE_S` (10) sets the length (`countdown_s:=` on the launch line): `x` cancels
+the countdown, `s` starts at once. `PHOTO_START=0` = only `s` starts a
+round; `PHOTO=0` = no upload server. A photo in which OpenCV finds no face is refused (the phone
+shows "Upload failed"), so it never starts a round. Without `run_demo.sh`, start the server by hand:
 
 ```bash
-cd $REPO/marco_face_detection && face_env/bin/uvicorn api:app --host 0.0.0.0 --port 8000
+cd $REPO/marco_face_detection && face_env/bin/python -m uvicorn api:app --host 0.0.0.0 --port 8000
 ```
+
+(`face_env/bin/uvicorn` itself fails: the venv was made in `~/marco_face_detection` and moved, so its
+scripts point at a python that is gone. `face_env/bin/python -m ...` works.)
 
 `face:=false` (`FACE=0 run_demo.sh`) finds any close person, as before. In Foxglove: the
 Diagnostics row "marco_search: face check" and the image topic `/marco/face/image/compressed`
@@ -81,14 +94,14 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
 - **Camera.** When the stop ends, the frame with the most confident people is applied as one update.
   If nobody was seen, the belief inside the camera's view is halved ("nobody here"). Without that
   step the map would keep pointing at a spot that has already been checked.
-- **Radar (LD2450).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
+- **Radar (LD2450, off by default: `radar:=true` / `RADAR=1 run_demo.sh`).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
   targets that stay within 0.5 m of each other across frames count as one person, and a person
   seen in at least 30 % of the frames is applied as one update (a Gaussian, 0.3 m wide). The radar
   sees every person, child or adult, so one radar person counts about 5x, less than a camera
   sighting (about 20x). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
   keeps 70 %: a child keeping still may not show up. The radar never ends the search: `FOUND`
   is still the camera's.
-- **Thermal (OAK Thermal, with `thermal:=true`).** Handled like the camera: when the stop ends, the
+- **Thermal (OAK Thermal, on by default; `thermal:=false` / `THERMAL=0 run_demo.sh` without it).** Handled like the camera: when the stop ends, the
   thermal frame with the most confident placed people is applied as one update, with a floor of 0.2
   (one thermal person counts about 5x). It counts less than the RealSense because both often see
   the same person, and the two are not independent. When the RealSense saw two people and only one
@@ -178,7 +191,8 @@ ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
 | Command on `/marco/search/command` | Effect |
 |---|---|
 | `start` | Starts a new round, which resets the belief map. From `PAUSED` it resumes instead |
-| `stop` | Cancels the goal and goes to `IDLE` |
+| `countdown` | Marco counts down out loud (`COUNTDOWN`, 10 s), then starts a new round. `run_demo.sh` sends it when the phone uploads a photo |
+| `stop` | Cancels the goal and goes to `IDLE` (also cancels a countdown) |
 | `pause` | Cancels the goal and waits for `start` |
 | `reset` | Clears the belief map only |
 
@@ -273,7 +287,7 @@ and power-cycle it.
 Checks that a sensor's people reach the belief map, with the robot standing still and no search
 loop. You open and close sensing stops by hand.
 
-1. Start the sensors and the belief map (radar is on by default; `radar:=false` without it):
+1. Start the sensors and the belief map (thermal is on by default, radar is off; `radar:=true` with it):
 
    ```bash
    ros2 launch marco_search search_demo.launch.py thermal:=true audio:=false goto:=false

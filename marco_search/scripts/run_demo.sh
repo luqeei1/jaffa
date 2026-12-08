@@ -13,7 +13,12 @@
 # x forward, y left, z up). Defaults are mounting.txt (2026-12-03). Override from the environment:
 #   MIC_YAW_DEG=90 marco_search/scripts/run_demo.sh
 #
-# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 8 res (resource_logger.py), 9 lidar (lidar_watch.py). Click a tab at the bottom
+# Phone app: the photo upload server (marco_face_detection/api.py, port 8000) runs in window 5 from the
+# start. When a new photo arrives and no round is running, Marco counts down out loud for HIDE_S
+# seconds (time to hide; search_manager's COUNTDOWN), then searches. x cancels, s starts at once.
+# PHOTO_START=0 = only s starts; PHOTO=0 = no server.
+#
+# tmux windows: 0 control (this menu), 1 slam, 2 nav, 3 search, 4 events, 5 photo (upload server), 8 res (resource_logger.py), 9 lidar (lidar_watch.py). Click a tab at the bottom
 # (the mouse is on) or press Ctrl-b then the number. Closing the terminal leaves everything running;
 # run this script again to get back in. Press q in the control window to stop everything.
 set -u
@@ -36,11 +41,18 @@ LIDAR_ROLL=${LIDAR_ROLL:-0.0297} LIDAR_PITCH=${LIDAR_PITCH:--0.0353}   # radians
 CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
 MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-180}   # mic board turned 180° (3 Dec)
-# LD2450 radar on USB (FTDI cable), into the belief map. RADAR=0 = run without it.
-RADAR=${RADAR:-1}
+# LD2450 radar on USB (FTDI cable), into the belief map. Off by default (disconnected, 7 Dec):
+# RADAR=1 = use it.
+RADAR=${RADAR:-0}
+# OAK Thermal (USB Ethernet) people into the belief map. THERMAL=0 = run without it.
+THERMAL=${THERMAL:-1}
 # Face check before "found you" (face_node, reference photo from the phone app). FACE=0 = found on
 # any close person, as before.
 FACE=${FACE:-1}
+# Photo upload server for the phone app, and starting a round when a photo arrives.
+PHOTO=${PHOTO:-1} PHOTO_PORT=${PHOTO_PORT:-8000}
+PHOTO_START=${PHOTO_START:-1}   # a new photo starts the countdown, then the round (if none is running)
+HIDE_S=${HIDE_S:-10}            # countdown seconds (the spoken clip counts from ten, then "here I come")
 RADAR_X=${RADAR_X:-0.14} RADAR_Y=${RADAR_Y:--0.09} RADAR_Z=${RADAR_Z:-0.59} RADAR_YAW_DEG=${RADAR_YAW_DEG:-0}
 YOLO_DEVICE=${YOLO_DEVICE:-0}
 # YOLO as a TensorRT FP16 engine (Orin: 22 ms per frame vs 45 ms for PyTorch). The engine is built
@@ -335,7 +347,7 @@ lan_ip() {  # the address a laptop can reach (Wi-Fi), not the lidar link (192.16
 
 health() {  # health [quiet]: 0 if every input of the search is healthy; prints what is missing
     read_state
-    STATE_JSON=$STATE_JSON SIM=$SIM RADAR=$RADAR FACE=$FACE python3 - "${1:-}" <<'EOF'
+    STATE_JSON=$STATE_JSON SIM=$SIM RADAR=$RADAR THERMAL=$THERMAL FACE=$FACE python3 - "${1:-}" <<'EOF'
 import json, os, sys
 try:
     s = json.loads(os.environ["STATE_JSON"])
@@ -348,6 +360,8 @@ if os.environ.get("RADAR") == "1":
     need.append("radar_publisher")              # in sim, sim_world publishes the radar
 if os.environ.get("FACE") == "1":
     need.append("face_node")
+if os.environ.get("THERMAL") == "1" and os.environ.get("SIM") != "1":
+    need.append("thermal_node")                 # no simulated thermal camera
 if os.environ.get("SIM") == "1":
     need.remove("cmd_vel_mux_seen")             # sim_world has no velocity mux
 missing = [k for k in need if not h.get(k)]
@@ -392,17 +406,74 @@ EOF
 }
 
 cmd()   { ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: $1}" > /dev/null && ok "sent $1"; }
+
+FACE_DIR=$REPO/marco_face_detection
+PHOTO_FILE=$FACE_DIR/reference.jpg
+photo_mtime() { stat -c %Y "$PHOTO_FILE" 2>/dev/null || echo 0; }
+start_photo_server() {  # window 5: the phone app's upload server (api.py saves reference.jpg)
+    [[ $PHOTO -eq 1 ]] || return 0
+    if ss -ltn 2>/dev/null | grep -q ":$PHOTO_PORT\b"; then
+        ok "something already listens on port $PHOTO_PORT (an upload server you started?): using it"
+        return 0
+    fi
+    # python -m uvicorn, not face_env/bin/uvicorn: the venv was made in ~/marco_face_detection and
+    # moved, so its scripts' #! lines point at a python that is gone (the python link still works).
+    if ! "$FACE_DIR/face_env/bin/python" -c "import uvicorn, fastapi" 2>/dev/null; then
+        bad "$FACE_DIR/face_env has no uvicorn/fastapi: the phone app cannot upload photos (PHOTO=0 hides this)"
+        return 0
+    fi
+    tmux new-window -d -t "$SESSION:5" -n photo \
+        bash -c "cd '$FACE_DIR' && taskset -c $OTHER_CPUS face_env/bin/python -m uvicorn api:app --host 0.0.0.0 --port $PHOTO_PORT; \
+echo; echo '[photo exited] this shell stays open'; exec bash"
+    local ip; ip=$(lan_ip); ip=${ip:-$(hostname -I 2>/dev/null | awk '{print $1}')}
+    ok "photo upload server: http://$ip:$PHOTO_PORT (window 5)"
+    # The APK has the address built in (marco_expo/face_detection/marco/App.tsx API_URL).
+    local app_url
+    app_url=$(grep -oE 'API_URL = "http://[0-9.]+:[0-9]+' "$REPO/marco_expo/face_detection/marco/App.tsx" 2>/dev/null | cut -d'"' -f2)
+    if [[ -n $app_url && $app_url != "http://$ip:$PHOTO_PORT" ]]; then
+        bad "the app sends photos to $app_url, but this Jetson is $ip: the upload will fail"
+        echo "      (change API_URL in marco_expo/face_detection/marco/App.tsx and rebuild the APK, or join the app's network)"
+    fi
+}
+
+search_phase() { read_state; [[ -n $STATE_JSON ]] && STATE_JSON=$STATE_JSON python3 -c \
+    'import json, os; print(json.loads(os.environ["STATE_JSON"]).get("state", ""))' 2>/dev/null; }
+
+LAST_PHOTO=$(photo_mtime)
+watch_photo() {  # a new photo from the app: search_manager counts down out loud, then starts the round
+    local m; m=$(photo_mtime)
+    if [[ $m != "$LAST_PHOTO" ]]; then
+        LAST_PHOTO=$m
+        bold "New photo from the app: Marco will look for this player."
+        if [[ $PHOTO_START -ne 1 ]]; then
+            echo "      press s to start the round"
+        elif [[ $READY -ne 1 ]]; then
+            echo "      the demo is not ready, so the round does not start by itself (press s once it is)"
+        else
+            case $(search_phase) in
+                IDLE|FOUND|"")
+                    cmd countdown
+                    echo "      Go and hide! Marco counts down from $HIDE_S out loud, then searches  (s = start now, x = cancel)" ;;
+                COUNTDOWN)
+                    echo "      the countdown is already running: Marco will look for the new photo" ;;
+                *)  echo "      a round is running: the new photo is used from the next face check"
+                    echo "      (x then s starts a fresh round for the new player)" ;;
+            esac
+        fi
+    fi
+}
 estop() { ros2 topic pub -w 1 --once /estop std_msgs/msg/Bool "{data: $1}" > /dev/null && ok "e-stop $1"; }
 
 LAUNCH_ARGS="yolo_device:=$YOLO_DEVICE yolo_trt:=$([[ $YOLO_TRT == 1 ]] && echo true || echo false) cam_x:=$CAM_X cam_y:=$CAM_Y cam_z:=$CAM_Z cam_yaw_deg:=$CAM_YAW_DEG \
 cam_pitch_deg:=$CAM_PITCH_DEG mic_x:=$MIC_X mic_y:=$MIC_Y mic_z:=$MIC_Z mic_yaw_deg:=$MIC_YAW_DEG \
-radar:=$([[ $RADAR == 1 ]] && echo true || echo false) face:=$([[ $FACE == 1 ]] && echo true || echo false) radar_x:=$RADAR_X radar_y:=$RADAR_Y radar_z:=$RADAR_Z \
-radar_yaw_deg:=$RADAR_YAW_DEG"
+radar:=$([[ $RADAR == 1 ]] && echo true || echo false) thermal:=$([[ $THERMAL == 1 ]] && echo true || echo false) face:=$([[ $FACE == 1 ]] && echo true || echo false) radar_x:=$RADAR_X radar_y:=$RADAR_Y radar_z:=$RADAR_Z \
+radar_yaw_deg:=$RADAR_YAW_DEG countdown_s:=$HIDE_S"
 EXTRA_STR=""
 [[ ${#EXTRA[@]} -gt 0 ]] && EXTRA_STR=$(printf '%q ' "${EXTRA[@]}")
 LAUNCH_ARGS+=" $EXTRA_STR"
 START_TIME=$(date +%s)
 READY=1
+start_photo_server
 
 if [[ $SIM -eq 1 ]]; then
     bold "SIM dry run: sim_world stands in for the robot, Nav2 and the child. No robot stack."
@@ -470,11 +541,13 @@ fi
 menu() {
     echo
     echo "  s start/resume   p pause   x stop search   r reset belief   E E-STOP   u release e-stop"
-    echo "  h health   1-4 show slam/nav/search/events window   q QUIT (stop everything)"
+    echo "  h health   1-5 show slam/nav/search/events/photo window   q QUIT (stop everything)"
+    [[ $PHOTO_START -eq 1 ]] && echo "  (a new photo from the app starts a ${HIDE_S} s spoken countdown, then the round)"
 }
 menu
+LAST_STATUS=$SECONDS
 while true; do
-    if read -rsn1 -t 10 key; then
+    if read -rsn1 -t 1 key; then
         case $key in
             s) cmd start ;;
             p) cmd pause ;;
@@ -483,7 +556,7 @@ while true; do
             E|e) estop true ;;
             u) estop false ;;
             h) health && ok "all inputs healthy"; status_line ;;
-            [1-4]) tmux select-window -t "$SESSION:$key" ;;
+            [1-5]) tmux select-window -t "$SESSION:$key" ;;
             q) read -rp "  Stop everything? [y/N] " a
                if [[ ${a,,} == y* ]]; then
                    cmd stop 2>/dev/null
@@ -497,6 +570,9 @@ while true; do
             *) menu ;;
         esac
     else
+        watch_photo
+        (( SECONDS - LAST_STATUS < 10 )) && continue
+        LAST_STATUS=$SECONDS
         status_line
         # Safety: SLAM losing its position while searching -> pause (cancels the Nav2 goal) once.
         if [[ $SIM -eq 0 && $SEARCH_STARTED -eq 1 ]]; then
