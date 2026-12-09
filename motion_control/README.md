@@ -215,7 +215,7 @@ In all scenarios the robot stopped about 0.25 m before the goal, because the goa
 
 ![Trajectories of the final runs](trajectories.png)
 
-*Figure 1. Trajectories of the final runs in the three scenarios.*
+*Figure 1. RViz view of the final runs in the three scenarios: global path from NavFn (green line), MPPI sampled trajectories (green, in front of the robot) and costmap inflation around the obstacles.*
 
 ## 5. Real robot
 
