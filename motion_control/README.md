@@ -2,11 +2,16 @@
 
 **Responsible:** Sara Denti — motion control. I integrated the Model Predictive Path Integral (MPPI) controller in ROS 2 Nav2, configured and tuned it, and adapted it to the real Pioneer 3-AT.
 
-| File | Description |
+| Path | Description |
 |---|---|
-| `motion_control/nav2_mppi_sim.yaml` | Nav2 + MPPI configuration used for the final simulation runs (Tables 1 and 2, Section 4) |
-| `slam/src/p3at_real/config/nav2_mppi_params.yaml` | MPPI configuration for the real Pioneer 3-AT |
-| `motion_control/trajectories.png` | RViz views of the final simulation runs (Figure 1) |
+| `config/nav2_mppi_sim.yaml` | Nav2 + MPPI configuration used for the final simulation runs (Tables 1 and 2, Section 4) |
+| `config/rtabmap_params.yaml` | RTAB-Map parameters used to build the map in simulation |
+| `config/marco_office.rviz` | RViz configuration (map, costmaps, global path, sampled MPPI trajectories) |
+| `figures/` | Gazebo setup of the three scenarios and RViz views of the final runs |
+| `videos/` | Recordings of the final runs in the three scenarios |
+| `rosbags/` | Raw recordings of the runs reported in Tables 3 and 4 |
+| `docs/MPPI_notes.pdf` | Full derivation of the sampled dynamics and of the MPPI algorithm |
+| `slam/src/p3at_real/config/nav2_mppi_params.yaml` | MPPI configuration for the real Pioneer 3-AT (Section 5) |
 
 ## 1. Marco's model
 
@@ -154,6 +159,60 @@ The controller was tested in Gazebo (ROS 2 Humble) on a simulated Pioneer 3-AT i
 2. **Cube beside the path:** cube at (1.5 m, −0.95 m)
 3. **Cube in the path:** cube at (1.5 m, 0 m)
 
+| No obstacle | Cube beside the path | Cube in the path |
+|---|---|---|
+| ![](figures/gazebo_no_cube.png) | ![](figures/gazebo_cube_beside.png) | ![](figures/gazebo_cube_in_path.png) |
+
+*Gazebo office world used for the three scenarios.*
+
+### How to reproduce
+
+Requirements: Ubuntu 22.04, ROS 2 Humble, Gazebo, Nav2, RTAB-Map and a workspace (`~/marco_mppi_ws`) with the `p3at_sim` package built. Commands are run from the `motion_control` folder. In every terminal:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/marco_mppi_ws/install/setup.bash
+```
+
+**Terminal 1 – Gazebo**
+```bash
+ros2 launch p3at_sim sim.launch.py world:=office x:=0.0 y:=-4.0 yaw:=0.0
+```
+
+**Terminal 2 – Mapping (RTAB-Map)**
+```bash
+ros2 run rtabmap_slam rtabmap --delete_db_on_start \
+  --ros-args --params-file config/rtabmap_params.yaml -r scan_cloud:=/points
+```
+
+**Terminal 3 – Nav2 with MPPI**
+```bash
+ros2 launch nav2_bringup navigation_launch.py use_sim_time:=true autostart:=true \
+  params_file:=$(pwd)/config/nav2_mppi_sim.yaml
+```
+
+**Terminal 4 – RViz**
+```bash
+rviz2 -d config/marco_office.rviz
+```
+
+**Terminal 5 – Check that Nav2 is active, then record the run**
+```bash
+ros2 lifecycle get /planner_server
+ros2 lifecycle get /controller_server
+ros2 lifecycle get /bt_navigator
+ros2 bag record -o run_X /odom /cmd_vel /plan /tf /tf_static \
+  /local_costmap/costmap /global_costmap/costmap /behavior_tree_log /rosout
+```
+
+**Terminal 6 – Send the goal**
+```bash
+ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
+  "{pose: {header: {frame_id: odom}, pose: {position: {x: 3.0, y: 0.0, z: 0.0}, orientation: {z: 0.0, w: 1.0}}}}" --feedback
+```
+
+For the obstacle scenarios, place the cube in Gazebo at the position listed above before sending the goal.
+
 Every run was recorded with `ros2 bag` to measure time to goal, path length, velocities, lateral deviation and distance from the cube.
 
 ### Tuning: from configuration A to configuration B
@@ -214,9 +273,13 @@ Configuration B reached the goal in all three scenarios with no collisions and n
 
 In all scenarios the robot stopped about 0.25 m before the goal, because the goal checker accepts the goal as soon as the robot enters the 0.27 m tolerance (`xy_goal_tolerance`). With the cube in the path the final heading error (−13.1°) is close to the yaw tolerance (0.25 rad ≈ 14.3°), because the robot arrives at the goal diagonally after the detour and has little room to straighten.
 
-![Trajectories of the final runs](trajectories.png)
+![Trajectories of the final runs](figures/trajectories.png)
 
 *Figure 1. RViz view of the final runs in the three scenarios: global path from NavFn (green line), MPPI sampled trajectories (green, in front of the robot) and costmap inflation around the obstacles.*
+
+Videos of the final runs: [no obstacle](videos/no_cube.mov) · [cube beside the path](videos/cube_beside.mov) · [cube in the path](videos/cube_in_path.mov)
+
+Raw data: the rosbags of runs 8, 15, 16 and 17 are in `rosbags/` (topics `/odom`, `/cmd_vel`, `/plan`, `/tf`, `/tf_static`, local and global costmaps, `/behavior_tree_log`, `/rosout`).
 
 ## 5. Real robot
 
@@ -235,7 +298,6 @@ The configuration was adapted to the real Pioneer 3-AT and the team's safety lay
 | `visualize` | true | false | Saves CPU |
 
 `vx_min` stays at 0 because the collision monitor zones cover only the front of the robot.
-The configuration was adapted to the real Pioneer 3-AT and the team's safety layer, and is now used by the team on the real robot: `slam/src/p3at_real/config/nav2_mppi_params.yaml`.
 
 ## References
 
