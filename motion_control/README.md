@@ -10,14 +10,14 @@
 
 For autonomous navigation, the robot is modelled as a planar, nonholonomic unicycle:
 
-$$
+```math
 \begin{pmatrix}\dot x(t)\\ \dot y(t)\\ \dot\theta(t)\end{pmatrix}
 =
 \begin{pmatrix}\cos\theta(t) & 0\\ \sin\theta(t) & 0\\ 0 & 1\end{pmatrix}
 \begin{pmatrix}v(t)\\ \omega(t)\end{pmatrix}
-$$
+```
 
-where $\mathbf{x}(t) = (x(t), y(t), \theta(t))^T$ represents the robot's 2D position and orientation, and $\mathbf{u}(t) = (v(t), \omega(t))^T$ represents the linear and angular velocity inputs.
+where $`\mathbf{x}(t) = (x(t), y(t), \theta(t))^T`$ represents the robot's 2D position and orientation, and $`\mathbf{u}(t) = (v(t), \omega(t))^T`$ represents the linear and angular velocity inputs.
 
 ## 2. MPPI algorithm
 
@@ -29,65 +29,67 @@ The Model Predictive Path Integral (MPPI) algorithm is a sampling-based control 
 
 ### 2.1 Forward simulations
 
-At each iteration, the algorithm generates $K$ candidate trajectories over a prediction horizon of $N$ time steps. Let the nominal control sequence be
+At each iteration, the algorithm generates $`K`$ candidate trajectories over a prediction horizon of $`N`$ time steps. Let the nominal control sequence be
 
-$$
+```math
 U = (\mathbf{u}_0, \mathbf{u}_1, \dots, \mathbf{u}_{N-1}).
-$$
+```
 
-For each trajectory $k = 1, \dots, K$:
+For each trajectory $`k = 1, \dots, K`$:
 
-- initialise the state using the robot's current state: $\mathbf{x}_0^{(k)} = \mathbf{x}_{\text{current}}$;
-- for each time step $i = 0, \dots, N-1$:
-  - generate a Gaussian random vector $\boldsymbol{\varepsilon}_{i,k} \sim \mathcal{N}(0, I)$;
-  - compute the next state
+- initialise the state using the robot's current state: $`\mathbf{x}_0^{(k)} = \mathbf{x}_{\text{current}}`$;
+- for each time step $`i = 0, \dots, N-1`$:
+  - generate a Gaussian random vector $`\boldsymbol{\varepsilon}_{i,k} \sim \mathcal{N}(0, I)`$;
+  - compute the next state with the dynamics in Eq. (1) below;
+  - update the trajectory cost: $`\tilde S^{(k)} \leftarrow \tilde S^{(k)} + \tilde q(\mathbf{x}_i^{(k)}, \mathbf{u}_i, \boldsymbol{\varepsilon}_{i,k}, t_i)`$.
 
-    $$
-    \mathbf{x}_{i+1}^{(k)} = \mathbf{x}_i^{(k)} + f(\mathbf{x}_i^{(k)}, t_i)\,\Delta t + G(\mathbf{x}_i^{(k)}, t_i)\left(\mathbf{u}_i + \frac{L\,\boldsymbol{\varepsilon}_{i,k}}{\sqrt{\Delta t}}\right)\Delta t
-    $$
+The next state is computed as
 
-    where $LL^T = \Sigma$ and, for the unicycle model, $f = 0$;
-  - update the trajectory cost: $\tilde S^{(k)} \leftarrow \tilde S^{(k)} + \tilde q(\mathbf{x}_i^{(k)}, \mathbf{u}_i, \boldsymbol{\varepsilon}_{i,k}, t_i)$.
+```math
+\mathbf{x}_{i+1}^{(k)} = \mathbf{x}_i^{(k)} + f(\mathbf{x}_i^{(k)}, t_i)\,\Delta t + G(\mathbf{x}_i^{(k)}, t_i)\left(\mathbf{u}_i + \frac{L\,\boldsymbol{\varepsilon}_{i,k}}{\sqrt{\Delta t}}\right)\Delta t \qquad (1)
+```
 
-Here $\tilde q$ is the instantaneous penalty for what the robot is doing at that moment:
+where $`LL^T = \Sigma`$ and, for the unicycle model, $`f = 0`$.
 
-$$
+Here $`\tilde q`$ is the instantaneous penalty for what the robot is doing at that moment:
+
+```math
 \tilde q(\mathbf{x}_i, \mathbf{u}_i, \boldsymbol{\varepsilon}_{i,k}, t_i) = \left(q(\mathbf{x}_i) + \tfrac12\,\mathbf{u}_i^T R\,\mathbf{u}_i\right)\Delta t + \sqrt{\Delta t}\;\mathbf{u}_i^T \Sigma^{-1} L\,\boldsymbol{\varepsilon}_{i,k}
-$$
+```
 
 It is composed of:
 
-- $q(\mathbf{x}_i)$ — **Marco's objective and constraints:**
+- $`q(\mathbf{x}_i)`$ — **Marco's objective and constraints:**
   - penalises how far Marco is from the target location;
-  - assigns a high penalty if the state $\mathbf{x}_i$ gets too close to or collides with an obstacle;
+  - assigns a high penalty if the state $`\mathbf{x}_i`$ gets too close to or collides with an obstacle;
   - penalises an excessive angular rate.
-- $\tfrac12\,\mathbf{u}_i^T R\,\mathbf{u}_i$ — **motor effort:** penalises large control effort to save battery, reduce mechanical wear and prevent jerky motion.
-- $\sqrt{\Delta t}\;\mathbf{u}_i^T \Sigma^{-1} L\,\boldsymbol{\varepsilon}_{i,k}$ — **noise–control interaction:** accounts for the interaction between the nominal control input and the stochastic perturbation. It arises from the importance-sampling formulation of MPPI and influences the relative costs assigned to sampled trajectories. The inverse covariance matrix $\Sigma^{-1}$ weights the interaction according to the noise intensity in different control directions.
+- $`\tfrac12\,\mathbf{u}_i^T R\,\mathbf{u}_i`$ — **motor effort:** penalises large control effort to save battery, reduce mechanical wear and prevent jerky motion.
+- $`\sqrt{\Delta t}\;\mathbf{u}_i^T \Sigma^{-1} L\,\boldsymbol{\varepsilon}_{i,k}`$ — **noise–control interaction:** accounts for the interaction between the nominal control input and the stochastic perturbation. It arises from the importance-sampling formulation of MPPI and influences the relative costs assigned to sampled trajectories. The inverse covariance matrix $`\Sigma^{-1}`$ weights the interaction according to the noise intensity in different control directions.
 
 ### 2.2 Control update
 
-Once all $K$ trajectories have been simulated and evaluated, the algorithm assigns a weight to each trajectory according to its total cost. The weight of the $k$-th trajectory is
+Once all $`K`$ trajectories have been simulated and evaluated, the algorithm assigns a weight to each trajectory according to its total cost. The weight of the $`k`$-th trajectory is
 
-$$
+```math
 w_k = \frac{\exp\!\left(-\dfrac{\tilde S^{(k)} - \rho}{\lambda}\right)}{\displaystyle\sum_{j=1}^{K}\exp\!\left(-\dfrac{\tilde S^{(j)} - \rho}{\lambda}\right)},
 \qquad \rho = \min_{k=1,\dots,K}\tilde S^{(k)},
-$$
+```
 
-where $\lambda > 0$ is the temperature parameter. The weights satisfy $0 < w_k < 1$ and $\sum_{k=1}^{K} w_k = 1$. Therefore:
+where $`\lambda > 0`$ is the temperature parameter. The weights satisfy $`0 < w_k < 1`$ and $`\sum_{k=1}^{K} w_k = 1`$. Therefore:
 
 - trajectories with low cost receive a higher weight and have a larger influence on the control update;
 - trajectories with high cost receive a lower weight and contribute less to the control update.
 
-The parameter $\lambda$ controls how strongly the algorithm favours low-cost trajectories:
+The parameter $`\lambda`$ controls how strongly the algorithm favours low-cost trajectories:
 
-- if $\lambda$ is small, the lowest-cost trajectories dominate the update;
-- if $\lambda$ is large, the weights become more uniform, and a broader range of trajectories contributes to the update.
+- if $`\lambda`$ is small, the lowest-cost trajectories dominate the update;
+- if $`\lambda`$ is large, the weights become more uniform, and a broader range of trajectories contributes to the update.
 
 The nominal control sequence is updated using the weighted average of the sampled control perturbations:
 
-$$
+```math
 \mathbf{u}_i \leftarrow \mathbf{u}_i + \sum_{k=1}^{K} w_k\,\frac{L\,\boldsymbol{\varepsilon}_{i,k}}{\sqrt{\Delta t}}.
-$$
+```
 
 Thus, perturbations associated with low-cost trajectories have a greater influence on the updated control sequence.
 
@@ -95,9 +97,9 @@ Thus, perturbations associated with low-cost trajectories have a greater influen
 
 Once the controls have been updated, the algorithm:
 
-- sends only the first optimised control command $\mathbf{u}_0$ to the robot's actuators;
-- shifts the remaining control sequence backward by one step: $\mathbf{u}_i = \mathbf{u}_{i+1}$, for $i = 0, \dots, N-2$;
-- re-initialises the last step with a default value: $\mathbf{u}_{N-1} = \mathbf{u}_{\text{init}}$;
+- sends only the first optimised control command $`\mathbf{u}_0`$ to the robot's actuators;
+- shifts the remaining control sequence backward by one step: $`\mathbf{u}_i = \mathbf{u}_{i+1}`$, for $`i = 0, \dots, N-2`$;
+- re-initialises the last step with a default value: $`\mathbf{u}_{N-1} = \mathbf{u}_{\text{init}}`$;
 - receives state feedback from the sensors to record the new position, and repeats the entire three-part cycle for the next time step.
 
 ## 3. Parameters
@@ -106,9 +108,10 @@ The configuration starts from the Nav2 Humble default parameter file (`nav2_brin
 
 ### Table 1 — Parameters chosen
 
+The controller plugin (`FollowPath/plugin`) was changed from `dwb_core::DWBLocalPlanner` to `nav2_mppi_controller::MPPIController`: MPPI was selected over DWB, Regulated Pure Pursuit and nonlinear MPC (see Section 3.3.2 of the report). The other parameters that differ are:
+
 | Parameter | Nav2 | Used | Reason |
 |---|---|---|---|
-| `FollowPath/plugin` | `dwb_core::DWBLocalPlanner` | `nav2_mppi_controller::MPPIController` | MPPI was selected over DWB, Regulated Pure Pursuit and nonlinear MPC (see Section 3.3.2 of the report) |
 | `controller_frequency` | 20 Hz | 10 Hz | Lower CPU load |
 | `batch_size` | 2000 | 1000 | Enough samples for the 4 s horizon without missing the control rate |
 | `time_steps` | 56 | 40 | Extends the prediction horizon to 4 s, so the robot sees obstacles earlier |
@@ -139,7 +142,82 @@ These are the parameters that I did not choose freely: each one had to change as
 | `ObstaclesCritic/cost_scaling_factor` | 10.0 | 3.0 | inflation layer `cost_scaling_factor` 3.0 | The critic recovers obstacle distance from cell cost; its parameters must match the costmap's inflation |
 | `static_layer/map_topic` | `map` | `/map` | RTAB-Map as map source | RTAB-Map publishes the occupancy grid on `/map` |
 
-## 4. Real robot
+## 4. Simulation results
+
+### Setup
+
+The controller was tested in Gazebo (ROS 2 Humble) on a simulated Pioneer 3-AT in an office world, with RTAB-Map building the map and NavFn as the global planner. Every run started at (0 m, 0 m, 0 rad) in the odom frame, with the goal at (3 m, 0 m, 0 rad). Three scenarios were tested:
+
+1. **No obstacle**
+2. **Cube beside the path:** cube at (1.5 m, −0.95 m)
+3. **Cube in the path:** cube at (1.5 m, 0 m)
+
+Every run was recorded with `ros2 bag` to measure time to goal, path length, velocities, lateral deviation and distance from the cube.
+
+### Tuning: from configuration A to configuration B
+
+I tuned MPPI in two steps. Configuration A kept the critic weights of the Nav2 MPPI example and only fixed the inconsistencies listed in Table 2. It worked well without the cube and with the cube beside the path, but not with the cube in the path (run 8): NavFn returned a path with a sharp 90° bend around the cube, and MPPI followed it closely. The robot turned up to 97°, then almost stopped for about 6 s to re-orient, issuing 4 reverse commands before continuing.
+
+To fix this, configuration B changed five MPPI parameters:
+
+- `PathAlignCritic/cost_weight` from 14.0 to 6.0 and `PathFollowCritic/cost_weight` from 5.0 to 3.0, so that MPPI can cut the corners of the global path instead of tracking them exactly. Clearance from obstacles is still enforced by `ObstaclesCritic`, which was not changed;
+- `PathAngleCritic/max_angle_to_furthest` from 1.0 to 1.4 rad, so that the robot turns while moving instead of stopping to re-orient;
+- `time_steps` from 30 to 40, extending the prediction horizon from 3 s to 4 s (about 1 m at 0.25 m/s), so that the detour is planned earlier;
+- `batch_size` from 500 to 1000, to go with the longer horizon; no *Control loop missed its desired rate* warning appeared.
+
+Finally, `vx_min` was set from −0.15 to 0.0 m/s to disable reversing, as on the real robot. The final runs (15–17) were repeated with this value and gave the same results as the earlier runs with configuration B (9–14) within a few centimetres and tenths of a second.
+
+**Table 3 — Configuration A and B with the cube in the path**
+
+| Cube in the path | A (run 8) | B (run 17) |
+|---|---|---|
+| Time to goal (simulated) | 22.2 s | 18.9 s |
+| Path length | 4.27 m | 4.07 m |
+| Average velocity | 0.205 m/s | 0.222 m/s |
+| Maximum yaw in turn | 97° | 74.2° |
+| Maximum angular velocity | 0.90 rad/s | 0.59 rad/s |
+| RMS angular velocity | 0.31 rad/s | 0.27 rad/s |
+| Reversing / hesitations | 4 commands / about 6 s | 0 / none |
+| Maximum lateral deviation | 1.23 m | 1.25 m |
+| Minimum distance from cube | 0.58 m | 0.56 m |
+| Final error | 0.22 m / −12.8° | 0.21 m / −13.1° |
+
+Configuration B reduced the time to the goal by 15% and removed the hesitation and the reversing, with a smoother turn (maximum yaw 74° instead of 97°, maximum angular velocity 0.59 instead of 0.90 rad/s). The price is a slightly smaller clearance: the minimum distance from the cube dropped from 0.58 m to 0.56 m, just outside the inflation radius (0.55 m) and still about 0.3 m from the side of the robot. The width of the detour (about 1.25 m) and the diagonal arrival at the goal did not change, because they depend on the global planner, not on MPPI.
+
+In the other two scenarios configuration B did not degrade performance: without the cube the time changed from 11.3 to 11.8 s and the lateral deviation fell from 0.016 to 0.005 m; with the cube beside the path the time changed from 11.6 to 12.0 s and the deviation stayed at about 0.20 m. Since these parameters were changed together, the improvement cannot be attributed to any single one of them. Configuration A was tested only once with the cube in the path.
+
+### Final trials
+
+**Table 4 — Final trials with configuration B**
+
+| | No cube (run 15) | Cube beside (run 16) | Cube in the path (run 17) |
+|---|---|---|---|
+| Time to goal (simulated) | 11.8 s | 12.0 s | 18.9 s |
+| Path length | 2.75 m | 2.78 m | 4.07 m |
+| Average velocity | 0.235 m/s | 0.232 m/s | 0.222 m/s |
+| Maximum yaw in turn | 1.3° | 14.6° | 74.2° |
+| Maximum angular velocity | 0.05 rad/s | 0.17 rad/s | 0.59 rad/s |
+| RMS angular velocity | 0.013 rad/s | 0.070 rad/s | 0.27 rad/s |
+| Reversing / hesitations | 0 / none | 0 / none | 0 / none |
+| Maximum lateral deviation | 0.005 m | 0.20 m | 1.25 m |
+| Minimum distance from cube | – | 0.56 m | 0.56 m |
+| Final error | 0.25 m / −0.4° | 0.27 m / −6.1° | 0.21 m / −13.1° |
+
+Times are simulated time from the first to the last robot motion (Gazebo ran at about 0.75 of real time); distances to the cube are measured from the robot centre.
+
+Configuration B reached the goal in all three scenarios with no collisions and no recovery behaviours, and each scenario gave almost identical results when repeated (runs 11–12 and 15, 13–14 and 16, 9–10 and 17).
+
+- **Without the cube** the robot drove in a straight line: the maximum lateral deviation was 5 mm and the angular velocity never exceeded 0.05 rad/s. The robot travelled at about 0.24 m/s, close to `vx_max` (0.25 m/s), so the time to the goal is set mainly by the path length.
+- **With the cube beside the path** the robot moved about 0.20 m to the left while passing the cube and then returned towards the goal. Its minimum distance from the cube (0.56 m from the robot centre) is just outside the inflation radius of 0.55 m: the robot moved only as far as needed to leave the costly area. This detour cost only 0.2 s and 3 cm compared with the scenario without the cube.
+- **With the cube in the path** the robot went around the cube on the left with a continuous curve, without stopping or reversing. Compared with the scenario without the cube, the path was 48% longer and the time 60% longer, and the average velocity dropped slightly because of the turns. The detour was wide (1.25 m of lateral deviation) because NavFn places the path outside the inflated area around the cube; MPPI follows that path, so the width of the detour depends on the planner rather than on the controller.
+
+In all scenarios the robot stopped about 0.25 m before the goal, because the goal checker accepts the goal as soon as the robot enters the 0.27 m tolerance (`xy_goal_tolerance`). With the cube in the path the final heading error (−13.1°) is close to the yaw tolerance (0.25 rad ≈ 14.3°), because the robot arrives at the goal diagonally after the detour and has little room to straighten.
+
+![Trajectories of the final runs](trajectories.png)
+
+*Figure 1. Trajectories of the final runs in the three scenarios.*
+
+## 5. Real robot
 
 The configuration was adapted to the real Pioneer 3-AT and the team's safety layer, and is now used by the team on the real robot: `slam/src/p3at_real/config/nav2_mppi_params.yaml`.
 
