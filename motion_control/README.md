@@ -7,11 +7,10 @@
 | `config/nav2_mppi_sim.yaml` | Nav2 + MPPI configuration used for the final simulation runs (Tables 1 and 2, Section 4) |
 | `config/rtabmap_params.yaml` | RTAB-Map parameters used to build the map in simulation |
 | `config/marco_office.rviz` | RViz configuration (map, costmaps, global path, sampled MPPI trajectories) |
-| `simulator/p3at_sim/` (repository root) | ROS 2 package with the simulated Pioneer 3-AT and the office world, written by Aadin Patel |
+| `simulator/p3at_sim/` (repository root) | ROS 2 package with the simulated Pioneer 3-AT and the office world. Written by Aadin Patel (original commit on branch `dump`); copied to `main` by Sara Denti for the final submission |
 | `figures/` | Gazebo setup of the three scenarios and RViz views of the final runs |
 | `videos/` | Recordings of the final runs in the three scenarios |
 | `rosbags/` | Raw recordings of the runs reported in Tables 3 and 4 |
-| `docs/MPPI_notes.pdf` | Full derivation of the sampled dynamics and of the MPPI algorithm |
 | `slam/src/p3at_real/config/nav2_mppi_params.yaml` | MPPI configuration for the real Pioneer 3-AT (Section 5) |
 
 ## 1. Marco's model
@@ -224,6 +223,8 @@ For the obstacle scenarios, place the cube in Gazebo at the position listed abov
 
 Every run was recorded with `ros2 bag` to measure time to goal, path length, velocities, lateral deviation and distance from the cube.
 
+**Map fix.** The first runs failed for a reason outside the controller: RTAB-Map marked the floor as an obstacle, so the global planner could not find a path. I found the cause in the logs and fixed the ground segmentation of the occupancy grid in `config/rtabmap_params.yaml`: `Grid/NormalsSegmentation: false` with `Grid/MaxGroundHeight: 0.05` (points below 5 cm are treated as ground), `Grid/MaxObstacleHeight: 1.0`, `Grid/RayTracing: true` to clear free space, `Grid/3D: false` for a 2D grid and `Reg/Force3DoF: true` for planar registration.
+
 ### Tuning: from configuration A to configuration B
 
 I tuned MPPI in two steps. Configuration A kept the critic weights of the Nav2 MPPI example and only fixed the inconsistencies listed in Table 2. It worked well without the cube and with the cube beside the path, but not with the cube in the path (run 8): NavFn returned a path with a sharp 90° bend around the cube, and MPPI followed it closely. The robot turned up to 97°, then almost stopped for about 6 s to re-orient, issuing 4 reverse commands before continuing.
@@ -286,7 +287,7 @@ In all scenarios the robot stopped about 0.25 m before the goal, because the goa
 
 *Figure 1. RViz view of the final runs in the three scenarios: global path from NavFn (green line), MPPI sampled trajectories (green, in front of the robot) and costmap inflation around the obstacles.*
 
-Videos of the final runs: [no obstacle](videos/no_cube.mov) · [cube beside the path](videos/cube_beside.mov) · [cube in the path](videos/cube_in_path.mov)
+Videos of the final runs: [no obstacle](videos/without_cube.mov) · [cube beside the path](videos/cube_right.mov) · [cube in the path](videos/cube_path.mov) (click *View raw* or the download button to play them)
 
 Raw data: the rosbags of runs 8, 15, 16 and 17 are in `rosbags/` (topics `/odom`, `/cmd_vel`, `/plan`, `/tf`, `/tf_static`, local and global costmaps, `/behavior_tree_log`, `/rosout`).
 
