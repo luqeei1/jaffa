@@ -133,6 +133,10 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
    (`lidar_upside_down:=true`), height and tilt fitted to the floor (see `run_demo.sh`). The microphone board faces backwards (`mic_yaw_deg` 180). Check
    it: clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`; it should be
    about 0. If not, add minus that angle to `mic_yaw_deg`. A wrong yaw sends the robot the wrong way.
+   For a proper check at 8 angles: `python3 marco_search/scripts/mic_direction_test.py` with the demo
+   up (search not started). Stand 2 m away at each angle it asks for and clap or say "Polo"; it prints
+   the constant offset, what is left after removing it, whether left and right are swapped, and the
+   `MIC_YAW_DEG` to use. Results in `marco_audio/recordings/mic_test_*/`.
 2. **Vosk.** For "Polo" to be recognised, Vosk and its model must be installed (marco_audio run
    sheet, section 10). Without it, launch with `any_sound:=true`, so that any sound with a
    direction counts as Polo.
