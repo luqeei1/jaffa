@@ -37,7 +37,7 @@ flowchart LR
 |---|---|---|
 | `SENSE/settle` | The goal is cancelled and the robot comes to rest | 0.8 s |
 | `SENSE/call` | The camera detector switches on and Marco says "Marco" | the 0.7 s clip |
-| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 3 calls per stop, then carry on | 3.7 + 1.3 s per call |
+| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 2 calls per stop, then carry on. **Explore first:** stops 1-3 of a round only look (camera + thermal, 3 s, no "Marco"); from stop 4 every 2nd stop calls | 3.7 + 1.3 s per call, 3 s at a look-only stop |
 | `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
 | `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass | at most 10 s |
 
@@ -387,7 +387,10 @@ to need changing:
 |---|---|---|
 | `search.move_period_s` | 10.0 | Stops to sense more or less often |
 | `search.listen_s` | 3.7 | Children who answer slowly |
-| `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
+| `search.marco_max_calls` | 2 | How often Marco calls at one stop without a clear Polo |
+| `search.marco_from_stop` | 4 | First stop of a round that calls "Marco"; earlier stops only look (1 = from the start) |
+| `search.marco_every_stops` | 2 | After that, call at every Nth stop; the others only look (1 = every stop) |
+| `search.look_s` | 3.0 | Camera / thermal time at a look-only stop |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
 | `search.face_attempts` | 15 | Face checks before giving up on a person |
 | `search.reject_forget_s` | 60.0 | How long a person whose face failed is left alone |

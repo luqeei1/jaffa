@@ -8,12 +8,20 @@
                      call:   camera on, say "Marco", wait for the clip to end|
                      listen: hear "Polo" (+ keyword-spotter delay)           |
                              no clear Polo -> call again (at most marco_max_calls)
+                             look-only stop (see below): camera on for look_s, no "Marco"
                      update: camera off, wait for the belief map             |
                      decide: planner -> goal (or stay and sense again) ------+
           MOVE: drive for at most move_period_s (10 s in search_demo.yaml), or until arrived / failed -> SENSE
     any state: person close in front of the camera -> FOUND ("found you", stop)
                (with face_check: -> VERIFY first, see below)
                e-stop -> PAUSED (start resumes, once the e-stop is released)
+
+    Explore first (marco_from_stop, marco_every_stops): stops before marco_from_stop only look (camera
+           and thermal, look_s), and after it only every marco_every_stops-th stop calls "Marco"; the
+           others only look. Audio was unreliable in the lab (9 Dec: no Polo in a whole round, ~20 s of
+           calling per stop against 5-8 s of driving), so the robot covers ground with its eyes first and
+           uses Marco / Polo as a fallback. A Polo heard at a look-only stop still counts (belief_node
+           takes Polos while sensing). Defaults (1, 1) = call at every stop, as before.
 
     COUNTDOWN: hiding time after the phone app's photo (run_demo.sh sends "countdown"). The robot
            stands still and counts out loud (countdown_clip). "start" skips the rest, "stop" or the
@@ -56,6 +64,9 @@ class SearchConfig:
     speech_max_s: float = 6.0
     listen_s: float = 3.0               # time for the child to answer after "Marco" ends
     marco_max_calls: int = 3            # call "Marco" up to this many times per stop until a clear Polo
+    marco_from_stop: int = 1            # first stop (cycle) that calls "Marco"; earlier stops only look
+    marco_every_stops: int = 1          # from then on, call at every Nth stop; the stops between only look
+    look_s: float = 2.0                 # a look-only stop: camera (and thermal) on this long, no "Marco"
     polo_sure_confidence: float = 0.5   # a Polo with this direction confidence ends the calling
     polo_min_confidence: float = 0.15   # weaker sounds are not an answer at all (belief_node: same value)
     kws_delay_s: float = 1.3            # audio_node sends a keyword ~1.1 s after it was said
@@ -106,6 +117,7 @@ class SearchMachine:
         self.belief_fresh = False
         self.close_count = 0
         self.calls = 0                   # "Marco" calls at this stop
+        self.calling = False             # this stop calls "Marco" (False = a look-only stop)
         self.first_call_at = 0.0
         self.best_polo = None            # best Polo direction confidence heard at this stop
         self.last_plan = {}
@@ -148,15 +160,17 @@ class SearchMachine:
         elif state == CALL:
             if self.calls == 0:          # first call of this stop: a new cycle, camera on
                 self.cycle += 1
+                self.calling = self.calls_at_stop(self.cycle)
                 self.close_count = 0
                 self.first_call_at = now
                 self._emit("sensing", on=True)
             self.calls += 1
             self.speech_seen = False
-            if self.cfg.call_marco:
+            if self.calling:
                 self._emit("say", clip=self.cfg.marco_clip)
         elif state == LISTEN:
-            self.listen_until = now + self.cfg.listen_s + self.cfg.kws_delay_s
+            self.listen_until = now + (self.cfg.listen_s + self.cfg.kws_delay_s if self.calling
+                                       else self.cfg.look_s)
         elif state == UPDATE:
             self._emit("sensing", on=False)
             self.sense_closed_at = now
@@ -386,8 +400,17 @@ class SearchMachine:
                                             or waited >= c.countdown_s + c.countdown_speech_max_s):
                 self._begin_round(now, "hiding time is up: round started")
         elif self.state == SETTLE and now >= self.settle_until:
-            self._go(CALL, now, f"cycle {self.cycle + 1}: " + ("calling Marco" if c.call_marco else "looking"))
-            if not c.call_marco:
+            nxt = self.cycle + 1
+            if self.calls_at_stop(nxt):
+                why = "calling Marco"
+            elif not c.call_marco:
+                why = "looking"
+            elif nxt < c.marco_from_stop:
+                why = f"looking (exploring first: Marco from stop {c.marco_from_stop})"
+            else:
+                why = f"looking (Marco every {c.marco_every_stops} stops)"
+            self._go(CALL, now, f"cycle {nxt}: {why}")
+            if not self.calling:
                 self._go(LISTEN, now, "camera on")
         elif self.state == CALL:
             waited = now - self.since
@@ -401,11 +424,12 @@ class SearchMachine:
             best = self.best_polo
             if best is not None and best >= c.polo_sure_confidence:
                 self._go(UPDATE, now, f"Polo heard (confidence {best:.2f}): updating the belief map")
-            elif c.call_marco and self.calls < c.marco_max_calls:
+            elif self.calling and self.calls < c.marco_max_calls:
                 heard = "no Polo heard" if best is None else f"Polo not clear (confidence {best:.2f})"
                 self._go(CALL, now, f"{heard}: calling Marco again ({self.calls + 1}/{c.marco_max_calls})")
-            elif not c.call_marco:
-                self._go(UPDATE, now, "looking done: updating the belief map")
+            elif not self.calling:
+                heard = "" if best is None else f" (Polo heard unprompted, confidence {best:.2f})"
+                self._go(UPDATE, now, f"looking done{heard}: updating the belief map")
             else:
                 heard = "no Polo" if best is None else f"only an unclear Polo (confidence {best:.2f})"
                 self._go(UPDATE, now, f"{heard} after {self.calls} calls: carrying on with the camera")
@@ -445,6 +469,13 @@ class SearchMachine:
         self.goal, self.goal_sent_at, self.goal_acked = goal, now, False
         self._emit("send_goal", x=goal.x, y=goal.y, mode=goal.mode, reason=goal.reason)
 
+    def calls_at_stop(self, cycle):
+        """Does stop number `cycle` (1 = the first of the round) call "Marco"? Explore first, see the top."""
+        c = self.cfg
+        if not c.call_marco or cycle < c.marco_from_stop:
+            return False
+        return (cycle - c.marco_from_stop) % max(1, c.marco_every_stops) == 0
+
     # ---- display ------------------------------------------------------------------------------
     def snapshot(self, now):
         return {
@@ -452,7 +483,7 @@ class SearchMachine:
             "cycle": self.cycle, "in_state_s": round(now - self.since, 1),
             "countdown_left_s": (round(max(0.0, self.cfg.countdown_s - (now - self.since)), 1)
                                  if self.state == COUNTDOWN else None),
-            "marco_calls": self.calls, "best_polo": self.best_polo,
+            "marco_calls": self.calls, "calling": self.calling, "best_polo": self.best_polo,
             "goal": None if self.goal is None else {
                 "xy": [round(self.goal.x, 2), round(self.goal.y, 2)], "mode": self.goal.mode,
                 "acknowledged": self.goal_acked},

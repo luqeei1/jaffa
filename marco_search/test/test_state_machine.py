@@ -410,3 +410,62 @@ def test_face_check_asks_for_the_face_and_asks_again():
     m.on_speech(True, t + 7.6)
     a = m.on_face(True, 1, 0.3, t + 8)               # a match counts even while Marco speaks
     assert m.state == FOUND
+
+
+# ---- explore first (marco_from_stop / marco_every_stops, 9 Dec) -----------------------------------
+def stop_kind(m, t):
+    """Run one stop from SETTLE to MOVE. Returns ("call" | "look", time after, says)."""
+    a = m.tick(t + 1.0, (0, 0, 0))
+    says = kinds(a).count("say")
+    t += 1.0
+    if m.state == CALL:                              # a calling stop: clip, then listen
+        t = call_and_listen(m, t)
+        kind, t = "call", t + LISTEN_END
+    else:                                            # a look-only stop goes straight to LISTEN
+        assert m.state == LISTEN and "sensing" in kinds(a) and m.calling is False
+        assert m.tick(t + 1.9, (0, 0, 0)) == [] and m.state == LISTEN   # look_s = 2.0
+        kind, t = "look", t + 2.01
+    a = m.tick(t, (0, 0, 0))
+    says += kinds(a).count("say")
+    assert m.state == UPDATE
+    m.on_belief("sense_closed", t, t)
+    m.tick(t + 0.1, (0, 0, 0))
+    assert m.state == MOVE
+    m.on_goal_status("SENT", [2.0, 0.0], "", t + 0.2)
+    m.on_goal_status("ARRIVED", [2.0, 0.0], "", t + 1.0)
+    m.tick(t + 1.1, (0, 0, 0))
+    assert m.state == SETTLE
+    return kind, t + 1.1, says
+
+
+def test_explore_first_looks_then_calls_every_second_stop():
+    m = machine(marco_from_stop=3, marco_every_stops=2)
+    m.command("start", 0.0)
+    t, pattern, says = 0.0, [], 0
+    for _ in range(6):
+        kind, t, s = stop_kind(m, t)
+        pattern.append(kind)
+        says += s
+    assert pattern == ["look", "look", "call", "look", "call", "look"]
+    assert says == 2                                 # "Marco" only at the calling stops
+    assert m.cycle == 6
+
+
+def test_default_still_calls_at_every_stop():
+    m = machine()
+    m.command("start", 0.0)
+    t, pattern = 0.0, []
+    for _ in range(3):
+        kind, t, _ = stop_kind(m, t)
+        pattern.append(kind)
+    assert pattern == ["call", "call", "call"]
+
+
+def test_unprompted_polo_at_a_look_stop_is_reported():
+    m = machine(marco_from_stop=5)
+    m.command("start", 0.0)
+    m.tick(1.0, (0, 0, 0))
+    assert m.state == LISTEN and not m.calling
+    m.on_polo(0.3, 1.5, 2.0)                         # unclear: a sure one says "Polo heard" anyway
+    m.tick(3.01, (0, 0, 0))
+    assert m.state == UPDATE and "Polo heard unprompted" in m.reason
