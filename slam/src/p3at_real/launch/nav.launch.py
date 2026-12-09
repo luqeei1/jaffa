@@ -131,6 +131,13 @@ def generate_launch_description():
             condition=IfCondition(LaunchConfiguration('use_composition')),
             name='nav2_container', namespace='', package='rclcpp_components',
             executable='component_container_isolated', output='screen',
+            # The params file on the container itself (--params-file for the whole process), as nav2_bringup
+            # does: the costmaps are extra nodes the planner / controller create inside the process
+            # (global_costmap, local_costmap), and a component's own parameters never reach them. Without
+            # this they ran on Nav2 defaults (9 Dec 20:53): no /scan obstacle source, default footprint,
+            # and /global_costmap/costmap sent only on resize, so the search never saw it ("waiting for
+            # nav2_costmap").
+            parameters=[PARAMS],
             composable_node_descriptions=[nav2_component(pkg, name, plugin, remap)
                                           for pkg, name, plugin, remap in NAV2_SERVERS] + [
                 ComposableNode(package='nav2_lifecycle_manager',
