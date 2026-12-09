@@ -1,0 +1,20 @@
+rtabmap:
+  ros__parameters:
+    use_sim_time: true
+    frame_id: base_footprint
+    odom_frame_id: odom
+    map_frame_id: map
+    subscribe_depth: false
+    subscribe_rgb: false
+    subscribe_scan_cloud: true
+    approx_sync: true
+    database_path: /tmp/rtabmap_prova.db
+    "Reg/Strategy": "1"
+    "Reg/Force3DoF": "true"
+    "Grid/Sensor": "0"
+    "Grid/RayTracing": "true"
+    "Grid/3D": "false"
+    "Grid/NormalsSegmentation": "false"
+    "Grid/MaxGroundHeight": "0.05"
+    "Grid/MaxObstacleHeight": "1.0"
+    "Grid/RangeMax": "4.0"
