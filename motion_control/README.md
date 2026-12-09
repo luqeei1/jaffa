@@ -4,7 +4,9 @@
 
 | File | Description |
 |---|---|
+| `motion_control/nav2_mppi_sim.yaml` | Nav2 + MPPI configuration used for the final simulation runs (Tables 1 and 2, Section 4) |
 | `slam/src/p3at_real/config/nav2_mppi_params.yaml` | MPPI configuration for the real Pioneer 3-AT |
+| `motion_control/trajectories.png` | RViz views of the final simulation runs (Figure 1) |
 
 ## 1. Marco's model
 
@@ -113,7 +115,7 @@ The controller plugin (`FollowPath/plugin`) was changed from `dwb_core::DWBLocal
 | Parameter | Nav2 | Used | Reason |
 |---|---|---|---|
 | `controller_frequency` | 20 Hz | 10 Hz | Lower CPU load |
-| `batch_size` | 2000 | 1000 | Enough samples for the 4 s horizon without missing the control rate |
+| `batch_size` | 2000 | 500 | Lower computational cost at 10 Hz |
 | `time_steps` | 56 | 40 | Extends the prediction horizon to 4 s, so the robot sees obstacles earlier |
 | `PathAlignCritic/cost_weight` | 14.0 | 6.0 | Makes the trajectory more fluid |
 | `PathFollowCritic/cost_weight` | 5.0 | 3.0 | As above |
@@ -158,12 +160,11 @@ Every run was recorded with `ros2 bag` to measure time to goal, path length, vel
 
 I tuned MPPI in two steps. Configuration A kept the critic weights of the Nav2 MPPI example and only fixed the inconsistencies listed in Table 2. It worked well without the cube and with the cube beside the path, but not with the cube in the path (run 8): NavFn returned a path with a sharp 90° bend around the cube, and MPPI followed it closely. The robot turned up to 97°, then almost stopped for about 6 s to re-orient, issuing 4 reverse commands before continuing.
 
-To fix this, configuration B changed five MPPI parameters:
+To fix this, configuration B changed four MPPI parameters:
 
 - `PathAlignCritic/cost_weight` from 14.0 to 6.0 and `PathFollowCritic/cost_weight` from 5.0 to 3.0, so that MPPI can cut the corners of the global path instead of tracking them exactly. Clearance from obstacles is still enforced by `ObstaclesCritic`, which was not changed;
 - `PathAngleCritic/max_angle_to_furthest` from 1.0 to 1.4 rad, so that the robot turns while moving instead of stopping to re-orient;
-- `time_steps` from 30 to 40, extending the prediction horizon from 3 s to 4 s (about 1 m at 0.25 m/s), so that the detour is planned earlier;
-- `batch_size` from 500 to 1000, to go with the longer horizon; no *Control loop missed its desired rate* warning appeared.
+- `time_steps` from 30 to 40, extending the prediction horizon from 3 s to 4 s (about 1 m at 0.25 m/s), so that the detour is planned earlier; `batch_size` was kept at 500 and no *Control loop missed its desired rate* warning appeared.
 
 Finally, `vx_min` was set from −0.15 to 0.0 m/s to disable reversing, as on the real robot. The final runs (15–17) were repeated with this value and gave the same results as the earlier runs with configuration B (9–14) within a few centimetres and tenths of a second.
 
