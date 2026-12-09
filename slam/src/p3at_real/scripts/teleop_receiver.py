@@ -9,12 +9,17 @@ priority over Nav2.
 E-stop: while the laptop holds its e-stop flag, /estop true is re-sent every second (so a
 restarted mux picks it up again); clearing the flag on the laptop sends /estop false once.
 
+Voice lines: voice_teleop.py also sends "say" packets carrying a clip name; they are published
+on /marco/speech/say (std_msgs/String) for marco_audio's speech_node. While speech_node reports
+/marco/speech/active true, the status reply carries the SPEAKING flag so the laptop can show it.
+
 Safety: if active packets stop arriving for `timeout` s (Wi-Fi drop, laptop
 crash), it publishes zero velocity for `idle_tail` s, then goes quiet. The
 driver's own cmd_vel_timeout is a second backstop.
 
   ros2 run p3at_real teleop_receiver.py --ros-args -p port:=9870
 """
+import re
 import socket
 import struct
 import time
@@ -35,7 +40,14 @@ CMD_ESTOP = 0x2
 STATUS_FMT = '!4sIffffB'
 STATUS_MAGIC = b'P3TS'
 MUX_FLAGS = {'estop': 0x1, 'nav': 0x2, 'nav_blocked': 0x4}  # status flags byte <- mux state
+SPEAKING = 0x8     # status flags byte: speech_node is playing a clip
 ESTOP_REPEAT_S = 1.0
+# say packet (voice_teleop.py): magic, session, say id (sent up to 3 times, same id), clip name
+SAY_FMT = '!4sII32s'
+SAY_MAGIC = b'P3SY'
+CLIP_NAME = re.compile(r'[a-z0-9_\-]{1,32}')
+# speech_node repeats /marco/speech/active every 0.5 s; older than this = speech_node gone
+SPEAKING_STALE_S = 1.5
 
 
 def clamp(x, limit):
@@ -51,6 +63,8 @@ class TeleopReceiver(Node):
         self.idle_tail = self.declare_parameter('idle_tail', 0.5).value
         self.max_v = self.declare_parameter('max_linear', 0.5).value
         self.max_w = self.declare_parameter('max_angular', 1.0).value
+        say_topic = self.declare_parameter('say_topic', '/marco/speech/say').value
+        active_topic = self.declare_parameter('speech_active_topic', '/marco/speech/active').value
 
         self.pub = self.create_publisher(Twist, 'cmd_vel_teleop', 10)
         self.estop_pub = self.create_publisher(Bool, 'estop', 10)
@@ -65,6 +79,12 @@ class TeleopReceiver(Node):
         self.battery = float('nan')
         self.odom_v = 0.0
         self.odom_w = 0.0
+        self.say_pub = self.create_publisher(String, say_topic, 10)
+        self.create_subscription(Bool, active_topic, self.on_speech_active, 10)
+        self.speaking = False
+        self.speaking_at = 0.0
+        self.say_session = None
+        self.last_say_id = 0
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(('0.0.0.0', port))
@@ -89,6 +109,26 @@ class TeleopReceiver(Node):
     def on_mux(self, msg):
         self.mux = msg.data
 
+    def on_speech_active(self, msg):
+        self.speaking = msg.data
+        self.speaking_at = time.monotonic()
+
+    def handle_say(self, data, addr):
+        """A voice line from voice_teleop.py -> /marco/speech/say (each say id published once)."""
+        if len(data) != struct.calcsize(SAY_FMT):
+            return
+        _magic, session, say_id, raw = struct.unpack(SAY_FMT, data)
+        if session == self.say_session and say_id <= self.last_say_id:
+            return  # repeat of one already published
+        self.say_session = session
+        self.last_say_id = say_id
+        name = raw.rstrip(b'\0').decode('ascii', errors='replace')
+        if not CLIP_NAME.fullmatch(name):
+            self.get_logger().warn(f'bad clip name from {addr[0]}: {name!r}')
+            return
+        self.get_logger().info(f'say "{name}" (from {addr[0]})')
+        self.say_pub.publish(String(data=name))
+
     def handle_estop(self, estop, now):
         if estop and (not self.laptop_estop or now - self.estop_sent >= ESTOP_REPEAT_S):
             if not self.laptop_estop:
@@ -108,6 +148,9 @@ class TeleopReceiver(Node):
                 data, addr = self.sock.recvfrom(64)
             except (BlockingIOError, OSError):
                 break
+            if data[:4] == SAY_MAGIC:
+                self.handle_say(data, addr)
+                continue
             pkt = self.parse(data, addr)
             if pkt:
                 latest = pkt
@@ -157,8 +200,11 @@ class TeleopReceiver(Node):
 
     def reply(self, seq, now):
         age = 0.0 if self.last_active is None else now - self.last_active
+        flags = MUX_FLAGS.get(self.mux, 0)
+        if self.speaking and now - self.speaking_at < SPEAKING_STALE_S:
+            flags |= SPEAKING
         pkt = struct.pack(STATUS_FMT, STATUS_MAGIC, seq, self.battery,
-                          self.odom_v, self.odom_w, age, MUX_FLAGS.get(self.mux, 0))
+                          self.odom_v, self.odom_w, age, flags)
         try:
             self.sock.sendto(pkt, self.peer)
         except OSError:

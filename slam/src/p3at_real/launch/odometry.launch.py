@@ -122,8 +122,12 @@ def generate_launch_description():
 
         # Wheels + gyro odometry: needs only /odom (p2os) and /unilidar/imu, so it does not wait for
         # the clouds. Publishes nothing until the first wheel message.
+        # gyro_frame: the gyro shares the lidar's axes, and unilidar_lidar is the frame that carries the
+        # upside-down flip (unilidar_imu does not, see lidar.launch.py). With unilidar_imu the heading
+        # turned the wrong way (8 Dec, NAV_DIAGNOSIS_2026-12-08.md). Correct for an upright mount too.
         Node(package='p3at_real', executable='odom_fusion.py', name='odom_fusion', output='screen',
-             condition=IfCondition(fused)),
+             condition=IfCondition(fused),
+             parameters=[{'gyro_frame': 'unilidar_lidar'}]),
 
         wait_for_lidar,
         start_when_ready(wait_for_lidar, what='odometry', actions=[

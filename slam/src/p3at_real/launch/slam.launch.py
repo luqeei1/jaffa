@@ -1,7 +1,7 @@
 """Teleoperated full SLAM on the Jetson: odometry.launch.py + RTAB-Map loop closure and maps.
 
   odom_fusion (wheels + gyro) ─► TF odom -> base_link    smooth odometry (odom_source:=lio: RKO-LIO)
-  /unilidar/cloud ─► lidar_deskewing ─► point_cloud_assembler (1 s of scans, ~10 L2 frames)
+  /unilidar/cloud ─► body_filter ─► lidar_deskewing ─► point_cloud_assembler (1 s of scans, ~10 L2 frames)
                  ─► rtabmap ─► TF map -> odom           drift correction from loop closures
                              /map (2D occupancy grid)   for navigation
                              <run_dir>/rtabmap.db       every keyframe + graph (3D map, poses)
@@ -42,12 +42,16 @@ def generate_launch_description():
     run_dir = LaunchConfiguration('run_dir')
 
     slam_nodes = [
+        # Drop the robot's own body (a box around base_link) before RTAB-Map: its ICP had no body filter,
+        # and the dome-down L2 sees ~2300 body points per cloud (8 Dec). /scan and RKO-LIO keep the raw cloud.
+        Node(package='p3at_real', executable='body_filter.py', name='body_filter', output='screen',
+             parameters=[{'input': '/unilidar/cloud', 'output': '/unilidar/cloud/no_body'}]),
         # De-skew each scan with the odometry (per-point `time`), then stack 1 s of them
         Node(package='rtabmap_util', executable='lidar_deskewing', name='lidar_deskewing',
-             output='screen', remappings=[('input_cloud', '/unilidar/cloud')],
+             output='screen', remappings=[('input_cloud', '/unilidar/cloud/no_body')],
              parameters=[{'fixed_frame_id': 'odom', 'wait_for_transform': 0.6, 'slerp': True}]),  # >= one cloud period (0.3 s) + RKO-LIO time: the end-of-sweep pose only arrives with the next cloud
         Node(package='rtabmap_util', executable='point_cloud_assembler', name='cloud_assembler',
-             output='screen', remappings=[('cloud', '/unilidar/cloud/deskewed')],
+             output='screen', remappings=[('cloud', '/unilidar/cloud/no_body/deskewed')],  # lidar_deskewing publishes <input>/deskewed
              parameters=[{'assembling_time': 1.0, 'fixed_frame_id': 'odom'}]),
 
         Node(package='rtabmap_slam', executable='rtabmap', name='rtabmap', output='screen',

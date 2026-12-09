@@ -95,3 +95,28 @@ def test_gyro_before_the_first_wheel_message_does_not_turn_the_robot():
 def test_quat_rotate_upside_down():
     q = (1.0, 0.0, 0.0, 0.0)                                       # 180 deg about x
     assert of.quat_rotate(q, (0.0, 0.0, 1.0)) == pytest.approx((0.0, 0.0, -1.0))
+
+
+def _quat_mul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+            aw * bw - ax * bx - ay * by - az * bz)
+
+
+# static TFs recorded on 8 Dec 15:28 (lidar.launch.py, lidar_upside_down:=true)
+BASE_TO_IMU = (0.014847, -0.017647, 0.000262, 0.999734)       # mount roll/pitch only, no flip
+IMU_TO_LIDAR = (1.0, 0.0, 0.0, 0.0)                            # the upside-down flip
+
+
+def test_upside_down_gyro_yaw_has_the_right_sign_in_the_lidar_frame():
+    """8 Dec: the gyro shares the lidar's axes, so an anticlockwise turn of the robot reads as -z on the
+    dome-down L2. Rotated with base <- unilidar_lidar (gyro_frame) it must come out positive."""
+    w = 0.3
+    raw = (0.0, 0.0, -w)
+    base_to_lidar = _quat_mul(BASE_TO_IMU, IMU_TO_LIDAR)
+    assert of.quat_rotate(base_to_lidar, raw)[2] == pytest.approx(w, abs=0.01)
+    # the old lookup (unilidar_imu) gave the inverted heading seen on 8 Dec
+    assert of.quat_rotate(BASE_TO_IMU, raw)[2] == pytest.approx(-w, abs=0.01)

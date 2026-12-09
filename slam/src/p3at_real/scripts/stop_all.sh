@@ -22,7 +22,7 @@ LAUNCHERS='run_slam\.sh|run_odometry\.sh|ros2 launch (p3at_real|foxglove_bridge|
 # Everything our launch files start (robot, lidar, odometry, SLAM, Nav2, Foxglove, logging).
 NODES='cmd_vel_mux\.py|teleop_receiver\.py|wasd_teleop\.py|run_logger\.py|wait_for_data\.py'
 NODES+='|p2os_driver/p2os_driver|unitree_lidar_ros2_node|static_transform_publisher.*unilidar'
-NODES+='|rko_lio/online_node|cloud_gate\.py|rtabmap_slam/rtabmap|rtabmap_util/|map_saver_cli'
+NODES+='|rko_lio/online_node|cloud_gate\.py|odom_fusion\.py|body_filter\.py|rtabmap_slam/rtabmap|rtabmap_util/|map_saver_cli'
 NODES+='|pointcloud_to_laserscan_node|nav2_[a-z_]+/[a-z_]+|foxglove_bridge/foxglove_bridge'
 NODES+='|ros2 bag record'
 # marco_search demo (search_demo.launch.py): search loop, belief map, camera, ears + voice, goto

@@ -66,6 +66,30 @@ each other over the network (UDP port `9870` by default).
 
 Drive slowly, and finish where you started (or revisit places) so RTAB-Map gets loop closures.
 
+### Driving with Marco's voice lines
+
+`voice_teleop.py` is the same window plus number keys that make the robot speak. Copy it **and**
+`remote_teleop.py` (it imports it) to the laptop:
+
+```bash
+python slam/src/p3at_real/scripts/voice_teleop.py <JETSON_IP>
+```
+
+| Key | Clip | Says |
+|---|---|---|
+| 1 | `marco` | "Marco!" |
+| 2 | `polo` | "Polo!" |
+| 3 | `found_you` | "Found you!" |
+| 4 | `show_face` | "I found someone! Look at me so I can see your face." |
+| 5 | `look_at_me` | "Look at me, please!" |
+| 6 | `countdown` | "Ten ... One, ready or not, here I come!" (12 s) |
+| 7 | `sleepy` | "I'm getting sleepy." |
+
+`--clips a b c` puts other clips from `marco_audio/clips/` on keys 1, 2, 3... The robot also needs
+`speech_node` running (`ros2 launch marco_audio marco_audio.launch.py`) and a `teleop_receiver.py`
+built from this version. The receiver publishes the clip name on `/marco/speech/say`, and the
+window shows when Marco is speaking. An older receiver still drives but ignores the voice keys.
+
 ## Motion safety (teleop override, e-stop, collision monitor)
 
 Only `cmd_vel_mux` (started by `robot.launch.py`) publishes `/cmd_vel`. Everything else is an input to it:

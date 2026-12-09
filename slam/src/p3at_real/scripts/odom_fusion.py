@@ -13,6 +13,14 @@ How.
   * heading: the L2's built-in IMU gyro (/unilidar/imu, ~750 Hz), rotated into base_link with the
     static TF. Skid-steer wheel yaw is unreliable (wheels slip in every turn: 0.24 vs 0.17 rad/s
     measured on 8 Dec), the gyro is not.
+    The rotation is taken from `gyro_frame` (odometry.launch.py: unilidar_lidar), not from the IMU
+    message's frame. The IMU and the lidar share their axes inside the L2 (the factory IMU -> lidar
+    transform is a translation only), and the lidar frame is the one that carries the upside-down flip
+    (lidar.launch.py keeps unilidar_imu unflipped for RKO-LIO). With unilidar_imu the gyro's yaw rate
+    came out with the wrong sign: on 8 Dec 15:28 the fused heading turned the opposite way to the
+    lidar's own scan matching in every turn (correlation -0.98), Nav2's controller held turns at
+    0.05-0.15 rad/s and the map heading was off by up to 180 deg. If the gyro and the wheels still
+    disagree on the turning direction, report() warns.
   * standing still (zero-velocity update): when the wheels report no motion for `still_s`, the pose is
     held exactly and the gyro's offset (bias) is re-measured, so it does not turn a still robot.
     The L2 motor shakes the IMU (gyro noise ~0.1 rad/s), which averages out at 750 Hz.
@@ -165,6 +173,8 @@ def main():
             self.odom_frame = p('odom_frame', 'odom')
             self.base_frame = p('base_frame', 'base_link')
             self.imu_frame = p('imu_frame', 'unilidar_imu')
+            # frame whose orientation is the gyro's axes; '' = the IMU message's frame (see the top)
+            self.gyro_frame = p('gyro_frame', '')
             self.core = WheelGyroOdom(
                 still_s=p('still_s', 0.5), still_v=p('still_v', 0.005), still_w=p('still_w', 0.01),
                 bias_tau_s=p('bias_tau_s', 5.0), imu_timeout_s=p('imu_timeout_s', 0.2),
@@ -180,6 +190,7 @@ def main():
             self.create_timer(1.0 / p('rate_hz', 50.0), self.publish)
             self.create_timer(5.0, self.report)
             self.n_imu = self.n_wheel = 0
+            self.n_turn_agree = self.n_turn_disagree = 0   # gyro vs wheels turning direction, per report
             self.get_logger().info('odom_fusion: wheels for distance, IMU gyro for heading, '
                                    'held still when the wheels are; publishing TF '
                                    f'{self.odom_frame} -> {self.base_frame}')
@@ -189,19 +200,26 @@ def main():
 
         def on_wheel(self, msg):
             self.n_wheel += 1
-            self.core.wheel(self.now_s(), msg.twist.twist.linear.x, msg.twist.twist.angular.z)
+            t, w_wheel = self.now_s(), msg.twist.twist.angular.z
+            # a clear turn on the wheels and on the gyro: do they agree on the direction?
+            if abs(w_wheel) > 0.1 and self.core.imu_ok(t) and not self.core.still(t) and abs(self.core.w) > 0.05:
+                if (w_wheel > 0) == (self.core.w > 0):
+                    self.n_turn_agree += 1
+                else:
+                    self.n_turn_disagree += 1
+            self.core.wheel(t, msg.twist.twist.linear.x, w_wheel)
 
         def on_imu(self, msg):
             if self.imu_rot is None:
+                frame = self.gyro_frame or msg.header.frame_id or self.imu_frame
                 try:
-                    tr = self.tf_buffer.lookup_transform(self.base_frame, msg.header.frame_id or self.imu_frame,
-                                                         Time())
+                    tr = self.tf_buffer.lookup_transform(self.base_frame, frame, Time())
                 except Exception:  # static TF not there yet
                     return
                 r = tr.transform.rotation
                 self.imu_rot = (r.x, r.y, r.z, r.w)
-                self.get_logger().info(f'IMU frame {msg.header.frame_id} -> {self.base_frame} rotation '
-                                       f'{tuple(round(c, 3) for c in self.imu_rot)}')
+                self.get_logger().info(f'gyro axes from frame {frame} (IMU messages in {msg.header.frame_id}) '
+                                       f'-> {self.base_frame} rotation {tuple(round(c, 3) for c in self.imu_rot)}')
             av = msg.angular_velocity
             self.n_imu += 1
             self.core.gyro(self.now_s(), quat_rotate(self.imu_rot, (av.x, av.y, av.z))[2])
@@ -235,7 +253,13 @@ def main():
                 f'pose ({c.x:+.2f}, {c.y:+.2f}) m, {math.degrees(c.yaw):+.1f} deg | heading from {src}, '
                 f'gyro bias {c.bias:+.4f} rad/s | {"still" if c.still(t) else "moving"} | '
                 f'msgs/5 s: wheel {self.n_wheel}, imu {self.n_imu}')
+            if self.n_turn_disagree >= 5 and self.n_turn_disagree > 2 * self.n_turn_agree:
+                self.get_logger().warning(
+                    f'gyro and wheels turn in OPPOSITE directions ({self.n_turn_disagree} of '
+                    f'{self.n_turn_agree + self.n_turn_disagree} turning samples): the heading is inverted. '
+                    f'Check gyro_frame (now {self.gyro_frame or "the IMU frame"}) and the lidar mount TF')
             self.n_imu = self.n_wheel = 0
+            self.n_turn_agree = self.n_turn_disagree = 0
 
     rclpy.init()
     node = OdomFusion()
