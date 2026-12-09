@@ -59,7 +59,7 @@ controller_server:
       time_steps: 30                  # 3 s horizon. Gazebo config B used 40; raise only if no
                                       # "Control loop missed its desired rate" on the Jetson
       model_dt: 0.1                   # must equal 1 / controller_frequency (10 Hz)
-      batch_size: 500                 # Gazebo config B used 1000; Jetson CPU is shared
+      batch_size: 500                 # same as Gazebo config B; Jetson CPU is shared
       iteration_count: 1
       vx_std: 0.15
       wz_std: 0.3                     # scaled with wz_max (0.4 for 1.0 rad/s in Gazebo)
