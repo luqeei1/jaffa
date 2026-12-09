@@ -7,6 +7,7 @@
 | `config/nav2_mppi_sim.yaml` | Nav2 + MPPI configuration used for the final simulation runs (Tables 1 and 2, Section 4) |
 | `config/rtabmap_params.yaml` | RTAB-Map parameters used to build the map in simulation |
 | `config/marco_office.rviz` | RViz configuration (map, costmaps, global path, sampled MPPI trajectories) |
+| `simulator/p3at_sim/` (repository root) | ROS 2 package with the simulated Pioneer 3-AT and the office world, written by Aadin Patel |
 | `figures/` | Gazebo setup of the three scenarios and RViz views of the final runs |
 | `videos/` | Recordings of the final runs in the three scenarios |
 | `rosbags/` | Raw recordings of the runs reported in Tables 3 and 4 |
@@ -167,7 +168,15 @@ The controller was tested in Gazebo (ROS 2 Humble) on a simulated Pioneer 3-AT i
 
 ### How to reproduce
 
-Requirements: Ubuntu 22.04, ROS 2 Humble, Gazebo, Nav2, RTAB-Map and a workspace (`~/marco_mppi_ws`) with the `p3at_sim` package built. Commands are run from the `motion_control` folder. In every terminal:
+Requirements: Ubuntu 22.04, ROS 2 Humble, Gazebo, Nav2 and RTAB-Map. The simulated Pioneer 3-AT and the office world are in the `p3at_sim` package (`simulator/p3at_sim`, written by Aadin Patel). Build it once:
+
+```bash
+mkdir -p ~/marco_mppi_ws/src
+cp -r ../simulator/p3at_sim ~/marco_mppi_ws/src/
+cd ~/marco_mppi_ws && colcon build
+```
+
+Then run the commands below from the `motion_control` folder. In every terminal:
 
 ```bash
 source /opt/ros/humble/setup.bash
