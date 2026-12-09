@@ -220,6 +220,21 @@ In all scenarios the robot stopped about 0.25 m before the goal, because the goa
 
 ## 5. Real robot
 
+The configuration was adapted to the real Pioneer 3-AT and the team's safety layer, and is now used by the team on the real robot: `slam/src/p3at_real/config/nav2_mppi_params.yaml`. The MPPI critic weights of configuration B are kept; the other changes follow the real robot's setup:
+
+| Parameter | Simulation | Real robot | Why |
+|---|---|---|---|
+| `use_sim_time` | true | false | Real clock |
+| Odometry | `/odom` (Gazebo) | `/rko_lio/odom` | Odometry from the team's LiDAR-inertial SLAM |
+| Costmap obstacle sensor | PointCloud2 `/points` | LaserScan `/scan` | Same input as the collision monitor |
+| Footprint | circle, radius 0.35 m | rectangle 0.48 × 0.45 m, padding 0.03 m | Measured robot body |
+| `wz_max` | 1.0 rad/s | 0.6 rad/s | Angular limit of the velocity smoother and `cmd_vel_mux` |
+| `wz_std` | 0.4 | 0.3 | Sampling noise scaled with `wz_max` |
+| `time_steps` | 40 (4 s) | 30 (3 s) | The Jetson CPU is shared with RTAB-Map and RKO-LIO |
+| Global costmap `track_unknown_space` | false | true | Nav2 default; the planner still allows unknown cells (`allow_unknown: true`) |
+| `visualize` | true | false | Saves CPU |
+
+`vx_min` stays at 0 because the collision monitor zones cover only the front of the robot.
 The configuration was adapted to the real Pioneer 3-AT and the team's safety layer, and is now used by the team on the real robot: `slam/src/p3at_real/config/nav2_mppi_params.yaml`.
 
 ## References
