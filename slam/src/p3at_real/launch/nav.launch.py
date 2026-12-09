@@ -17,6 +17,13 @@ Humble's version sends the behaviour server straight to /cmd_vel, past the smoot
 safety layer. Here every Nav2 command goes through the collision monitor (stop / slow-down
 zones, see nav2_params.yaml) and the mux, which also drops Nav2 commands if /scan goes stale.
 
+Composition (use_composition:=true, the default since 9 Dec): the Nav2 servers and their lifecycle manager
+run as components in one process (nav2_container, component_container_isolated: one executor thread per
+server, as in separate processes). On 8 Dec 18:44 the nine separate Nav2 processes used 6-16 % of a core
+each on the loaded cores 3-5, much of it per-process ROS overhead (even the idle lifecycle manager: 11 %).
+Their log lines then go to ~/.ros/log/component_container_isolated_*.log (each line names its node).
+use_composition:=false = separate processes, as before.
+
 No AMCL or map_server: RTAB-Map already publishes /map and the map -> odom TF.
 Goals: RViz "Nav2 Goal" (fixed frame: map), or
     ros2 action send_goal /navigate_to_pose nav2_msgs/action/NavigateToPose \
@@ -29,15 +36,30 @@ blocks all motion and cancels the goal; release with U / data: false. The physic
 still the last resort.
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, GroupAction, SetEnvironmentVariable
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import Node
+from launch_ros.actions import ComposableNodeContainer, Node
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 
 # Lifecycle order as in nav2_bringup, plus the collision monitor (Nav2 does not start without it).
 LIFECYCLE_NODES = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server',
                    'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
+LIFECYCLE_PARAMS = {'use_sim_time': False, 'autostart': True, 'node_names': LIFECYCLE_NODES}
+# (package, executable = node name, component plugin, remappings)
+NAV2_SERVERS = [
+    ('nav2_controller', 'controller_server', 'nav2_controller::ControllerServer', [('cmd_vel', 'cmd_vel_nav')]),
+    ('nav2_smoother', 'smoother_server', 'nav2_smoother::SmootherServer', []),
+    ('nav2_planner', 'planner_server', 'nav2_planner::PlannerServer', []),
+    ('nav2_behaviors', 'behavior_server', 'behavior_server::BehaviorServer', [('cmd_vel', 'cmd_vel_nav')]),
+    ('nav2_bt_navigator', 'bt_navigator', 'nav2_bt_navigator::BtNavigator', []),
+    ('nav2_waypoint_follower', 'waypoint_follower', 'nav2_waypoint_follower::WaypointFollower', []),
+    ('nav2_velocity_smoother', 'velocity_smoother', 'nav2_velocity_smoother::VelocitySmoother',
+     [('cmd_vel', 'cmd_vel_nav')]),
+    ('nav2_collision_monitor', 'collision_monitor', 'nav2_collision_monitor::CollisionMonitor', []),  # topics in nav2_params.yaml
+]
 
 
 # params_file with every odom_topic (bt_navigator, controller_server, velocity_smoother) set to the
@@ -53,6 +75,11 @@ def nav2_node(package, executable, remappings=()):
         package=package, executable=executable, name=executable, output='screen',
         parameters=[PARAMS],
         remappings=list(remappings))
+
+
+def nav2_component(package, name, plugin, remappings=()):
+    return ComposableNode(package=package, plugin=plugin, name=name, parameters=[PARAMS],
+                          remappings=list(remappings))
 
 
 def generate_launch_description():
@@ -71,6 +98,9 @@ def generate_launch_description():
         # With -0.05 the floor filled the costmap (5134 inscribed cells, 132 free) and every plan failed.
         DeclareLaunchArgument('scan_min_height', default_value='0.10'),
         DeclareLaunchArgument('scan_max_height', default_value='0.35'),
+        DeclareLaunchArgument('use_composition', default_value='true',
+                              description='true = all Nav2 servers in one process (less CPU); '
+                                          'false = one process per server'),
 
         # 3D L2 cloud -> 2D 360° scan in base_link, for the costmaps
         Node(
@@ -97,17 +127,22 @@ def generate_launch_description():
         ),
 
         # Nav2 servers (what nav2_bringup navigation_launch.py starts) + collision monitor
-        nav2_node('nav2_controller', 'controller_server', [('cmd_vel', 'cmd_vel_nav')]),
-        nav2_node('nav2_smoother', 'smoother_server'),
-        nav2_node('nav2_planner', 'planner_server'),
-        nav2_node('nav2_behaviors', 'behavior_server', [('cmd_vel', 'cmd_vel_nav')]),
-        nav2_node('nav2_bt_navigator', 'bt_navigator'),
-        nav2_node('nav2_waypoint_follower', 'waypoint_follower'),
-        nav2_node('nav2_velocity_smoother', 'velocity_smoother', [('cmd_vel', 'cmd_vel_nav')]),
-        nav2_node('nav2_collision_monitor', 'collision_monitor'),  # topics set in nav2_params.yaml
-        Node(
-            package='nav2_lifecycle_manager', executable='lifecycle_manager',
-            name='lifecycle_manager_navigation', output='screen',
-            parameters=[{'use_sim_time': False, 'autostart': True, 'node_names': LIFECYCLE_NODES}],
+        ComposableNodeContainer(
+            condition=IfCondition(LaunchConfiguration('use_composition')),
+            name='nav2_container', namespace='', package='rclcpp_components',
+            executable='component_container_isolated', output='screen',
+            composable_node_descriptions=[nav2_component(pkg, name, plugin, remap)
+                                          for pkg, name, plugin, remap in NAV2_SERVERS] + [
+                ComposableNode(package='nav2_lifecycle_manager',
+                               plugin='nav2_lifecycle_manager::LifecycleManager',
+                               name='lifecycle_manager_navigation', parameters=[LIFECYCLE_PARAMS])],
         ),
+        GroupAction(condition=UnlessCondition(LaunchConfiguration('use_composition')), actions=[
+            *[nav2_node(pkg, name, remap) for pkg, name, _plugin, remap in NAV2_SERVERS],
+            Node(
+                package='nav2_lifecycle_manager', executable='lifecycle_manager',
+                name='lifecycle_manager_navigation', output='screen',
+                parameters=[LIFECYCLE_PARAMS],
+            ),
+        ]),
     ])

@@ -4,8 +4,8 @@ Nothing drives autonomously: the robot only moves on /cmd_vel from remote_teleop
 (laptop -> teleop_receiver). Three estimates of the same drive are produced:
   /odometry/fused  odom_fusion.py: wheel distance + IMU gyro heading, held still when the wheels are
                    (owns the odom -> base_link TF with odom_source:=fused, the default since 8 Dec)
-  /rko_lio/odom    RKO-LIO, lidar + IMU (owns the TF with odom_source:=lio, as before 8 Dec; with
-                   fused its TF goes to /rko_lio/tf, kept for comparison only)
+  /rko_lio/odom    RKO-LIO, lidar + IMU (owns the TF with odom_source:=lio, as before 8 Dec). With
+                   fused it is off unless lio:=true (then its TF goes to /rko_lio/tf, comparison only)
   /odom            wheel odometry from p2os (its TF is switched off)
 Why fused: on 8 Dec RKO-LIO "drove" 0.02-0.14 m/s for minutes on a robot standing still and saw
 forward motion while it turned on the spot (45.7 m of path for 2.2 m of wheel travel). See
@@ -84,6 +84,12 @@ def generate_launch_description():
     fused = PythonExpression(["'", LaunchConfiguration('odom_source'), "' == 'fused' and '",
                               LaunchConfiguration('robot'), "' == 'true'"])
     lio_on = LaunchConfiguration('lio')
+    # lio:=auto (default): RKO-LIO only when it owns odom -> base_link (odom_source:=lio, or no robot).
+    # With fused odometry it was a comparison only and cost ~25 % of a SLAM core (rko_lio + cloud_gate,
+    # 8 Dec 18:44). lio:=true runs it for comparison anyway, lio:=false never.
+    lio_owner = PythonExpression(["'", lio_on, "' != 'false' and not (", fused, ")"])
+    lio_compare = PythonExpression(["'", lio_on, "' == 'true' and (", fused, ")"])
+    lio_any = PythonExpression(["(", lio_owner, ") or (", lio_compare, ")"])
     rko_lio_params = [
         PathJoinSubstitution([SHARE, 'config', 'rko_lio_l2.yaml']),
         # trajectory + config written to <run_dir>/rko_lio_run_<n>/ on shutdown
@@ -100,11 +106,16 @@ def generate_launch_description():
                               description='Folder for the bag and odometry results'),
         # robot:=false = lidar + odometry only (no p2os / teleop), e.g. carrying the lidar by hand
         DeclareLaunchArgument('robot', default_value='true'),
-        DeclareLaunchArgument('lio', default_value='true',
-                              description='run RKO-LIO (with odom_source:=fused only for comparison)'),
+        DeclareLaunchArgument('lio', default_value='auto',
+                              description='auto = RKO-LIO only when it owns the TF (odom_source:=lio or no '
+                                          'robot); true = also next to fused odometry, for comparison; '
+                                          'false = never'),
         DeclareLaunchArgument('odom_source', default_value='fused',
                               description='fused = odom_fusion.py (wheels + gyro) owns odom -> base_link; '
                                           'lio = RKO-LIO owns it (before 8 Dec)'),
+        DeclareLaunchArgument('python_nodes', default_value='false',
+                              description='true = the Python odom_fusion.py / body_filter.py instead of the '
+                                          'C++ nodes (same behaviour, ~5x the CPU): a fallback'),
         DeclareLaunchArgument('lio_stack', default_value='2',
                               description='lidar clouds stacked per RKO-LIO input (cloud_gate.py); 1 = off'),
         DeclareLaunchArgument('record', default_value='true'),
@@ -125,7 +136,11 @@ def generate_launch_description():
         # gyro_frame: the gyro shares the lidar's axes, and unilidar_lidar is the frame that carries the
         # upside-down flip (unilidar_imu does not, see lidar.launch.py). With unilidar_imu the heading
         # turned the wrong way (8 Dec, NAV_DIAGNOSIS_2026-12-08.md). Correct for an upright mount too.
-        Node(package='p3at_real', executable='odom_fusion.py', name='odom_fusion', output='screen',
+        # C++ (src/odom_fusion.cpp) unless python_nodes:=true: the Python node used ~58 % of a SLAM core
+        # on the 750 Hz IMU (8 Dec 18:44) and dropped IMU messages; 9 Dec bag replay: 73 % -> 12 %.
+        Node(package='p3at_real', executable=PythonExpression(
+                 ["'odom_fusion.py' if '", LaunchConfiguration('python_nodes'), "' == 'true' else 'odom_fusion'"]),
+             name='odom_fusion', output='screen',
              condition=IfCondition(fused),
              parameters=[{'gyro_frame': 'unilidar_lidar'}]),
 
@@ -135,20 +150,20 @@ def generate_launch_description():
             # once, from the IMU before its first cloud), then the last lio_stack clouds stacked
             # (one cloud is too thin for its scan matching: still robot ran off 60-84 deg). cloud_gate.py.
             Node(package='p3at_real', executable='cloud_gate.py', name='cloud_gate', output='screen',
-                 condition=IfCondition(LaunchConfiguration('lio')),
+                 condition=IfCondition(lio_any),
                  parameters=[{'stack': ParameterValue(LaunchConfiguration('lio_stack'), value_type=int)}]),
             # RKO-LIO owning odom -> base_link (odom_source:=lio, or no robot)
             Node(
                 package='rko_lio', executable='online_node', name='rko_lio', output='screen',
-                condition=IfCondition(PythonExpression(["'", lio_on, "' == 'true' and not (", fused, ")"])),
+                condition=IfCondition(lio_owner),
                 respawn=True, respawn_delay=2.0,  # if it still dies, come back (new rko_lio_run_<n>)
                 parameters=rko_lio_params,
             ),
-            # RKO-LIO for comparison only (odom_source:=fused): its TF goes to /rko_lio/tf, not /tf.
-            # /rko_lio/odom is still published and logged (trajectory.csv lio_* columns).
+            # RKO-LIO for comparison only (odom_source:=fused lio:=true): its TF goes to /rko_lio/tf, not
+            # /tf. /rko_lio/odom is published and logged (trajectory.csv lio_* columns).
             Node(
                 package='rko_lio', executable='online_node', name='rko_lio', output='screen',
-                condition=IfCondition(PythonExpression(["'", lio_on, "' == 'true' and (", fused, ")"])),
+                condition=IfCondition(lio_compare),
                 respawn=True, respawn_delay=2.0,
                 parameters=rko_lio_params,
                 remappings=[('/tf', '/rko_lio/tf')],

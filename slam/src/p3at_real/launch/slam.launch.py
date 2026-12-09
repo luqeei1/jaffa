@@ -44,7 +44,12 @@ def generate_launch_description():
     slam_nodes = [
         # Drop the robot's own body (a box around base_link) before RTAB-Map: its ICP had no body filter,
         # and the dome-down L2 sees ~2300 body points per cloud (8 Dec). /scan and RKO-LIO keep the raw cloud.
-        Node(package='p3at_real', executable='body_filter.py', name='body_filter', output='screen',
+        # C++ (src/body_filter.cpp) unless python_nodes:=true (odometry.launch.py): the Python node used
+        # ~51 % of a SLAM core (8 Dec 18:44); 9 Dec bag replay: 37 % -> 3 %, identical clouds.
+        Node(package='p3at_real', executable=PythonExpression(
+                 ["'body_filter.py' if '", LaunchConfiguration('python_nodes', default='false'),
+                  "' == 'true' else 'body_filter'"]),
+             name='body_filter', output='screen',
              parameters=[{'input': '/unilidar/cloud', 'output': '/unilidar/cloud/no_body'}]),
         # De-skew each scan with the odometry (per-point `time`), then stack 1 s of them
         Node(package='rtabmap_util', executable='lidar_deskewing', name='lidar_deskewing',

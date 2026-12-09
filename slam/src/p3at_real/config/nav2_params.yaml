@@ -18,7 +18,12 @@ bt_navigator:
     robot_base_frame: base_link
     odom_topic: /rko_lio/odom
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # ms a BT action node waits for a server to *acknowledge* a goal (not to finish it). Nav2's default
+    # of 20 is two BT ticks: on the loaded Jetson (8 Dec, cores 3-5 at 100 %) a healthy planner often
+    # missed it, the BT took that as failure and ran recoveries, whose spin / backup / wait requests
+    # timed out the same way (18:44 run: 18 compute_path_to_pose + 19 recovery timeouts). Waiting is
+    # non-blocking (the node returns RUNNING), so a longer timeout costs nothing while servers are up.
+    default_server_timeout: 200
     wait_for_service_timeout: 1000
     # Default BTs: navigate_to_pose_w_replanning_and_recovery.xml / ..._through_poses_...
     plugin_lib_names:

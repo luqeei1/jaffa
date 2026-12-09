@@ -41,15 +41,30 @@ ros2 run p3at_real run_slam.sh lab        # "lab" = run name; optional launch ar
 Each run gets its own folder, `slam/runs/<date>_<time>_<name>/` (also linked as `slam/runs/latest`).
 See [runs/README.md](runs/README.md) for what is logged. Older runs are in `~/hcr_runs/`.
 
-Start-up order: lidar, then RKO-LIO once clouds are steady (15+ s after the L2 resets), then RTAB-Map
-once odometry is steady. **Keep the robot still until RKO-LIO prints
-"Odometry map frame initialized".**
+Start-up order: lidar and `odom_fusion` (wheels + gyro), then RTAB-Map once the odometry and the clouds
+are steady (15+ s after the L2 resets). **Keep the robot still until RTAB-Map starts**: `odom_fusion`
+measures the gyro bias while the wheels are still. (With `odom_source:=lio`: keep it still until RKO-LIO
+prints "Odometry map frame initialized".)
 
-Odometry (8 Dec): by default `odom_fusion.py` owns `odom -> base_link`: wheel distance from p2os plus
+Odometry (8 Dec): by default `odom_fusion` owns `odom -> base_link`: wheel distance from p2os plus
 the L2 IMU's gyro for heading, held exactly still while the wheels are (the gyro bias is re-measured
-then). RTAB-Map refines each step with lidar ICP. RKO-LIO still runs, for comparison only (its TF goes
-to `/rko_lio/tf`; `/rko_lio/odom` is logged). On 8 Dec RKO-LIO had "driven" 45.7 m for 2.2 m of wheel
+then). RTAB-Map refines each step with lidar ICP. On 8 Dec RKO-LIO had "driven" 45.7 m for 2.2 m of wheel
 travel, most of it on a robot standing still. `odom_source:=lio` goes back to RKO-LIO owning the TF.
+RKO-LIO now runs only when it owns the TF (`lio:=auto`, the default); `lio:=true` also runs it next to
+the fused odometry for comparison (its TF goes to `/rko_lio/tf`, `/rko_lio/odom` is logged).
+
+CPU (9 Dec, after the 8 Dec runs had cores 0-5 near 100 % and Nav2 timing out, see
+`NAV_DIAGNOSIS_2026-12-08.md`):
+
+- `odom_fusion` and `body_filter` are C++ nodes (`src/`, same parameters, topics and logs as the `.py`
+  versions). Replaying a bag: 73 % -> 12 % and 37 % -> 3 % of a core, identical clouds, odometry within
+  8 mm. `python_nodes:=true` (odometry / slam launch) runs the Python versions as a fallback.
+- RKO-LIO and its `cloud_gate` are off with fused odometry (above): ~25 % of a SLAM core.
+- Nav2 runs as one composed process (`nav.launch.py use_composition:=true`, default): idle 61 % -> 34 % of
+  a core. Its logs are then in `~/.ros/log/component_container_isolated_*.log`.
+- `teleop_receiver.py` waits on its socket instead of polling at 100 Hz: idle 13 % -> 0 %.
+- Nav2's `default_server_timeout` is 200 ms (was 20): on a busy CPU, slow-to-acknowledge servers were
+  taken as failures and started recoveries.
 
 ## Drive from a Windows/Linux laptop
 

@@ -74,11 +74,13 @@ RECORD_RAW=${RECORD_RAW:-0}
 LIO_STACK=${LIO_STACK:-2}
 # Odometry that owns odom -> base_link (what Nav2 and RTAB-Map build on), 8 Dec:
 #   fused = wheels for distance + the L2's IMU gyro for heading, held exactly still when the wheels are
-#           (p3at_real odom_fusion.py). RKO-LIO still runs and is logged (lio_* columns), for comparison.
+#           (p3at_real odom_fusion). RKO-LIO is off (LIO=auto): as a comparison it cost ~25 % of a
+#           SLAM core. LIO=true runs it next to fused and logs it (lio_* columns).
 #   lio   = RKO-LIO, as before. On 8 Dec it "drove" 0.02-0.14 m/s for minutes on a robot standing still
 #           and saw forward motion while the robot turned on the spot: 45.7 m of path for 2.2 m of
 #           wheel travel, a Nav2 goal aborted after 30 recoveries.
 ODOM=${ODOM:-fused}
+LIO=${LIO:-auto}   # p3at_real odometry.launch.py lio: auto = only when ODOM=lio, true = also with fused
 NAV_NICE=${NAV_NICE:-5} SEARCH_NICE=${SEARCH_NICE:-10}
 # CPU isolation (27 Nov): SLAM alone was steady (+-0.1 m for 3 min, no scan gaps), but with Nav2, the
 # search demo and Foxglove on the same 6 cores (load 22-30) RKO-LIO fell behind (76 scan gaps in 4 min)
@@ -279,13 +281,13 @@ start_slam() {  # start_slam: SLAM in window 1, wait for RKO-LIO, retry if it st
         # SLAM_AUX_CPUS: the bag recorder, run_logger and teleop_receiver move to the other cores
         # (odometry.launch.py / robot.launch.py): they only record or poll, and shared SLAM's cores.
         window slam "SLAM_AUX_CPUS=$OTHER_CPUS taskset -c $SLAM_CPUS ros2 run p3at_real run_slam.sh $RUN_NAME lidar_x:=$LIDAR_X lidar_y:=$LIDAR_Y lidar_z:=$LIDAR_Z lidar_roll:=$LIDAR_ROLL lidar_pitch:=$LIDAR_PITCH lidar_upside_down:=$LIDAR_UPSIDE_DOWN \
-lio_stack:=$LIO_STACK record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false) odom_source:=$ODOM"
+lio_stack:=$LIO_STACK record_raw:=$([[ $RECORD_RAW == 1 ]] && echo true || echo false) odom_source:=$ODOM lio:=$LIO"
         WATCH_WINDOW=slam wait_for "$SLAM_TIMEOUT" "odometry ($ODOM) started" slam_initialised || return 1
         tilt=$(start_tilt_deg)
         gyro=$(start_gyro_bias)
         if [[ $ODOM == fused ]]; then
             # RKO-LIO's start (tilt, gyro bias) no longer moves the robot's pose: nothing to restart for
-            ok "odometry: wheels + gyro (odom_fusion); RKO-LIO runs for comparison only"
+            ok "odometry: wheels + gyro (odom_fusion)$([[ $LIO == true ]] && echo '; RKO-LIO runs for comparison')"
             sleep 2
             if drift=$(slam_still); then
                 ok "odometry holds still ($drift)"; return 0
