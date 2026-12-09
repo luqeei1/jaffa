@@ -1,6 +1,8 @@
 """Search loop timing and transitions: no ROS needed."""
 from types import SimpleNamespace
 
+import pytest
+
 from marco_search.state_machine import (CALL, FOUND, IDLE, LISTEN, MOVE, PAUSED, SETTLE, UPDATE,
                                         SearchConfig, SearchMachine)
 
@@ -256,7 +258,7 @@ def test_face_check_gives_up_after_the_attempts_and_ignores_that_person():
 
 
 def test_someone_else_is_still_checked_after_a_rejection():
-    m = machine(face_check=True, face_attempts=2)
+    m = machine(face_check=True, face_attempts=2, face_closer=False)
     t = run_to_move(m)
     close_person(m, t + 1, xy=(2.0, 0.0))
     m.on_face(False, 0, None, t + 2)
@@ -320,7 +322,7 @@ def test_without_face_check_close_person_is_found_at_once():
 
 
 def test_rejected_person_gets_another_check_after_reject_forget_s():
-    m = machine(face_check=True, face_attempts=1, reject_forget_s=60.0)
+    m = machine(face_check=True, face_attempts=1, reject_forget_s=60.0, face_closer=False)
     t = run_to_move(m)
     close_person(m, t + 1)
     m.on_face(False, 0, None, t + 2)                  # rejected at t + 2 (never saw a face)
@@ -469,3 +471,94 @@ def test_unprompted_polo_at_a_look_stop_is_reported():
     m.on_polo(0.3, 1.5, 2.0)                         # unclear: a sure one says "Polo heard" anyway
     m.tick(3.01, (0, 0, 0))
     assert m.state == UPDATE and "Polo heard unprompted" in m.reason
+
+
+# ---- 9 Dec fixes: approach drives through, face check moves closer before rejecting -----------
+def machine_mode(mode, goal=(2.0, 0.0), **config):
+    plan = lambda pose: (SimpleNamespace(x=goal[0], y=goal[1], mode=mode, reason="test"), {})  # noqa: E731
+    config.setdefault("marco_max_calls", 1)
+    return SearchMachine(SearchConfig(**config), plan)
+
+
+def test_approach_is_not_cut_off_at_the_move_period():
+    m = machine_mode("approach", move_period_s=10.0, approach_max_s=40.0)
+    t = run_to_move(m)
+    m.on_goal_status("SENT", [2.0, 0.0], "", t + 0.5)
+    m.tick(t + 15.0, (1, 0, 0))
+    assert m.state == MOVE                            # an explore goal would have stopped at 10 s
+    a = m.tick(t + 40.1, (1.5, 0, 0))
+    assert m.state == SETTLE and kinds(a) == ["cancel_goal"]
+
+
+def test_explore_still_stops_to_sense_at_the_move_period():
+    m = machine_mode("explore", move_period_s=10.0)
+    t = run_to_move(m)
+    m.on_goal_status("SENT", [2.0, 0.0], "", t + 0.5)
+    m.tick(t + 10.1, (1, 0, 0))
+    assert m.state == SETTLE
+
+
+def test_turn_goal_carries_its_heading():
+    plan = lambda pose: (SimpleNamespace(x=0.0, y=0.0, yaw=1.0, mode="turn", reason="t"), {})  # noqa: E731
+    m = SearchMachine(SearchConfig(marco_max_calls=1), plan)
+    m.command("start", 0.0)
+    m.tick(1.0, (0, 0, 0)); m.on_speech(True, 1.1); m.on_speech(False, 2.0)   # noqa: E702
+    m.tick(2.1, (0, 0, 0)); m.tick(7.0, (0, 0, 0))                           # noqa: E702
+    m.on_belief("sense_closed", 7.0, 7.0)
+    a = m.tick(7.1, (0, 0, 0))
+    goals = [d for k, d in a if k == "send_goal"]
+    assert goals and goals[0]["yaw"] == 1.0 and goals[0]["mode"] == "turn"
+
+
+def test_never_saw_a_face_moves_closer_then_checks_again():
+    """9 Dec 21:40: a person 1.5 m away, 15 checks, never a face, rejected. Move to 1 m first."""
+    m = machine(face_check=True, face_attempts=3, face_closer_m=1.0)
+    t = run_to_move(m)
+    m.tick(t + 0.5, (0.0, 0.0, 0.0))                  # robot at the origin
+    close_person(m, t + 1, xy=(2.5, 0.0))
+    for i in range(3):
+        a = m.on_face(False, 0, None, t + 2 + i)
+    assert m.state == MOVE and m.active_rejections() == []
+    goal = [d for k, d in a if k == "send_goal"][0]
+    assert goal["mode"] == "closer"
+    assert (goal["x"], goal["y"]) == (pytest.approx(1.5), pytest.approx(0.0))
+    assert goal["yaw"] == pytest.approx(0.0)          # facing the person
+    m.on_goal_status("SENT", [1.5, 0.0], "", t + 5.5)
+    m.tick(t + 5.5 + 15.0, (1.0, 0.0, 0.0))
+    assert m.state == MOVE                            # not cut off at the move period
+    a = m.on_goal_status("ARRIVED", [1.5, 0.0], "", t + 21)
+    assert m.state == VERIFY and [d for k, d in a if k == "face"] == [{"on": True}]
+    # still no face: now rejected (moves closer only once)
+    for i in range(3):
+        m.on_face(False, 0, None, t + 22 + i)
+    assert m.state == SETTLE and m.active_rejections() == [(2.5, 0.0)]
+
+
+def test_a_face_that_does_not_match_is_rejected_without_moving_closer():
+    m = machine(face_check=True, face_attempts=2)
+    t = run_to_move(m)
+    m.tick(t + 0.5, (0.0, 0.0, 0.0))
+    close_person(m, t + 1, xy=(2.5, 0.0))
+    m.on_face(False, 1, 0.8, t + 2)
+    m.on_face(False, 0, None, t + 3)
+    assert m.state == SETTLE and m.active_rejections() == [(2.5, 0.0)]
+
+
+def test_already_close_enough_is_rejected_without_moving():
+    m = machine(face_check=True, face_attempts=1, face_closer_m=1.0)
+    t = run_to_move(m)
+    m.tick(t + 0.5, (0.0, 0.0, 0.0))
+    close_person(m, t + 1, xy=(1.1, 0.0))
+    m.on_face(False, 0, None, t + 2)
+    assert m.state == SETTLE and m.active_rejections() == [(1.1, 0.0)]
+
+
+def test_failing_to_get_closer_rejects_instead_of_looping():
+    m = machine(face_check=True, face_attempts=1)
+    t = run_to_move(m)
+    m.tick(t + 0.5, (0.0, 0.0, 0.0))
+    close_person(m, t + 1, xy=(2.5, 0.0))
+    m.on_face(False, 0, None, t + 2)
+    assert m.state == MOVE
+    m.on_goal_status("BLOCKED", [1.5, 0.0], "no path", t + 3)
+    assert m.state == SETTLE and m.active_rejections() == [(2.5, 0.0)] and m.failures == 0

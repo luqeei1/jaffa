@@ -33,6 +33,9 @@ Parameters
     frame_id         TF frame of /radar/targets (default radar_link; the launch file of
                      marco_search publishes base_link -> radar_link)
     flip_x           true if the sensor is mounted upside down (mirrors left/right) (default false)
+    silent_warn_s    warn when the open port has delivered no frame for this long (default 5.0).
+                     9 Dec: the port opened fine every run but the LD2450 sent nothing all evening,
+                     and nothing said so (the publisher stayed silent and the belief map got no radar).
 """
 import math
 import threading
@@ -170,6 +173,7 @@ class RadarPublisher(Node):
         self.declare_parameter('stale_timeout_s', 1.0)
         self.declare_parameter('frame_id', 'radar_link')
         self.declare_parameter('flip_x', False)
+        self.declare_parameter('silent_warn_s', 5.0)
 
         self.use_dummy = self.get_parameter('use_dummy').value
         port = self.get_parameter('port').value
@@ -178,6 +182,8 @@ class RadarPublisher(Node):
         self.stale_timeout = self.get_parameter('stale_timeout_s').value
         self.frame_id = self.get_parameter('frame_id').value
         self.flip_x = self.get_parameter('flip_x').value
+        self.silent_warn_s = self.get_parameter('silent_warn_s').value
+        self._silent = False           # currently warning about no frames
 
         self.reader = None
         self._t0 = time.monotonic()
@@ -213,9 +219,23 @@ class RadarPublisher(Node):
             return None
         snap = self.reader.newest()
         age = time.monotonic() - snap[0] if snap is not None else math.inf
+        self._check_silence(snap, age)
         if age > self.stale_timeout:
             return None  # don't publish stale or invented values
         return age, snap[1]
+
+    def _check_silence(self, snap, age):
+        silent_for = time.monotonic() - self._t0 if snap is None else age
+        if silent_for > self.silent_warn_s:
+            what = 'since the port was opened' if snap is None else 'since the last one'
+            self.get_logger().warning(
+                f'no frames from the LD2450 for {silent_for:.0f} s {what}: the sensor is not sending '
+                '(is its battery charged? are its TX -> adapter RX and GND wires on?)',
+                throttle_duration_sec=10.0)
+            self._silent = True
+        elif self._silent and age <= self.stale_timeout:
+            self.get_logger().info('LD2450 frames arriving again')
+            self._silent = False
 
     def on_timer(self):
         current = self._current_slots()

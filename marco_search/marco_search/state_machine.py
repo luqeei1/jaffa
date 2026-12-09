@@ -9,9 +9,13 @@
                      listen: hear "Polo" (+ keyword-spotter delay)           |
                              no clear Polo -> call again (at most marco_max_calls)
                              look-only stop (see below): camera on for look_s, no "Marco"
-                     update: camera off, wait for the belief map             |
+                     update: camera off, wait for the belief map (its "sense_closed" summary,
+                             sent once every sensor of the stop has been applied) |
                      decide: planner -> goal (or stay and sense again) ------+
           MOVE: drive for at most move_period_s (10 s in search_demo.yaml), or until arrived / failed -> SENSE
+                An approach (or a face-check "closer" move) is not cut off at move_period_s: it
+                drives to its goal and stops once (at most approach_max_s). 9 Dec: the robot stopped
+                every 10 s on the way to a person the camera had already seen.
     any state: person close in front of the camera -> FOUND ("found you", stop)
                (with face_check: -> VERIFY first, see below)
                e-stop -> PAUSED (start resumes, once the e-stop is released)
@@ -32,17 +36,23 @@
            (marco_face_detection/reference.jpg, uploaded from the phone app), one attempt at a time.
            While Marco is speaking only a match counts (the person is still turning round), and
            after face_prompt_every checks in a row with no face he asks again (face_reprompt_clip). face_matches_needed matching attempts -> FOUND ("found you").
-           face_attempts attempts without that (no face in view counts as an attempt) -> this person
+           face_attempts attempts without that (no face in view counts as an attempt):
+             - no face was ever in view (face_closer, 9 Dec: a person 1.5 m away, 15 checks, never a
+               face; the right person was rejected): drive to face_closer_m from them, facing them
+               (MOVE, mode "closer"), then check again (VERIFY). Once per person.
+             - otherwise (a face that does not match, or already moved closer) -> this person
            is not the one: their spot is remembered (no face check for people within reject_radius_m
            of it for reject_forget_s, and belief_node is told "not here"), then back to SETTLE.
            Forgetting after a while gives a child who kept their face turned away another check.
 
 The ROS node (search_manager.py) feeds events in (on_*) and calls tick() ten times a second;
 both return the actions to carry out, in order:
-    cancel_goal, send_goal {x, y, mode, reason}, say {clip}, sensing {on}, reset_belief,
+    cancel_goal, send_goal {x, y, yaw (None = face the way it drives), mode, reason}, say {clip}, sensing {on}, reset_belief,
     face {on} (face_node checks faces while on), reject_person {x, y} (map frame), log {text, level}
 """
+import math
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 IDLE, COUNTDOWN, SETTLE, CALL, LISTEN, UPDATE, MOVE, VERIFY, FOUND, PAUSED = (
     "IDLE", "COUNTDOWN", "SETTLE", "CALL", "LISTEN", "UPDATE", "MOVE", "VERIFY", "FOUND", "PAUSED")
@@ -56,6 +66,7 @@ PHASE = {IDLE: "IDLE", COUNTDOWN: "COUNTDOWN", SETTLE: "SENSE/settle", CALL: "SE
 @dataclass
 class SearchConfig:
     move_period_s: float = 5.0          # drive at most this long, then stop and sense
+    approach_max_s: float = 40.0        # ... but an approach / closer move drives to its goal, at most this long
     settle_s: float = 0.8               # after stopping, before calling (robot comes to rest)
     call_marco: bool = True
     marco_clip: str = "marco"
@@ -91,6 +102,8 @@ class SearchConfig:
     face_prompt_clip: str = ""          # said when a face check starts, e.g. "look at me" ("" = nothing)
     face_reprompt_clip: str = ""        # said again after face_prompt_every checks with no face ("" = nothing)
     face_prompt_every: int = 6          # checks in a row with no face before asking again (0 = never)
+    face_closer: bool = True            # never saw a face: drive closer and check again (once per person)
+    face_closer_m: float = 1.0          # ... to this far from them (only if they stood further than this + 0.15 m)
     # Hiding time before a round ("countdown" command, sent by run_demo.sh when a photo arrives)
     countdown_s: float = 10.0           # at least this long (0 = start at once)
     countdown_clip: str = ""            # said at the start of the countdown ("" = silent)
@@ -109,6 +122,7 @@ class SearchMachine:
         self.goal = None
         self.goal_sent_at = None
         self.goal_acked = False
+        self.goal_mode = None            # mode of the goal the last status was about
         self.speech_active = False
         self.speech_seen = False
         self.settle_until = 0.0
@@ -128,6 +142,9 @@ class SearchMachine:
         self.face_best = None            # smallest face distance seen in this check (lower = more alike)
         self.face_answered = False
         self.no_face_streak = 0          # face checks in a row with no face in view
+        self.face_seen = False           # a face was in view at some check of this VERIFY
+        self.face_closer_done = False    # already moved closer to this candidate
+        self.pose = None                 # robot (x, y, yaw) in map at the last tick
         self.rejected = []               # (x, y, when) of people whose face did not match, this round
         self.now = 0.0                   # time of the last event or tick
         self._out = []
@@ -179,6 +196,7 @@ class SearchMachine:
             self._emit("sensing", on=False)
             self.face_tries, self.face_matches, self.face_best, self.face_answered = 0, 0, None, False
             self.no_face_streak = 0
+            self.face_seen = False
             self._emit("face", on=True)
             if self.cfg.face_prompt_clip:
                 self._say(self.cfg.face_prompt_clip)
@@ -197,7 +215,7 @@ class SearchMachine:
 
     def _begin_round(self, now, reason):
         self.cycle, self.failures, self.found = 0, 0, None
-        self.rejected, self.candidate = [], None
+        self.rejected, self.candidate, self.face_closer_done = [], None, False
         if self.cfg.reset_belief_on_start:
             self._emit("reset_belief")
         self._go(SETTLE, now, reason)
@@ -298,7 +316,7 @@ class SearchMachine:
             person = {"distance_m": round(distance, 2), "confidence": round(confidence, 2),
                       "xy": None if xy is None else [round(float(xy[0]), 2), round(float(xy[1]), 2)]}
             if self.cfg.face_check:
-                self.candidate = person
+                self.candidate, self.face_closer_done = person, False
                 self._go(VERIFY, now, f"person {distance:.1f} m in front of the camera "
                                       f"(confidence {confidence:.2f}): checking their face "
                                       f"(up to {self.cfg.face_attempts} tries)")
@@ -323,6 +341,7 @@ class SearchMachine:
         if match:
             self.face_matches += 1
         self.no_face_streak = 0 if faces else self.no_face_streak + 1
+        self.face_seen = self.face_seen or bool(faces)
         what = ("no face in view" if not faces else
                 f"{faces} face(s), closest distance {'?' if distance is None else f'{distance:.2f}'}: "
                 f"{'MATCH' if match else 'no match'}")
@@ -334,12 +353,37 @@ class SearchMachine:
             self._go(FOUND, now, f"face matches the reference photo (distance {shown}, "
                                  f"check {self.face_tries}): found you!")
         elif self.face_tries >= c.face_attempts:
-            self._reject(now, f"no face match in {self.face_tries} checks")
+            self._no_match(now, f"no face match in {self.face_tries} checks")
         elif c.face_reprompt_clip and c.face_prompt_every > 0 and self.no_face_streak >= c.face_prompt_every:
             self.no_face_streak = 0
             self._log(f"no face in {c.face_prompt_every} checks: asking again")
             self._say(c.face_reprompt_clip)
         return self._flush()
+
+    def _no_match(self, now, why):
+        """The checks ran out without a match: move closer if no face was ever seen, else reject."""
+        c, person = self.cfg, self.candidate or {}
+        xy, pose = person.get("xy"), self.pose
+        if (c.face_closer and not self.face_seen and not self.face_closer_done and xy is not None
+                and pose is not None):
+            dx, dy = pose[0] - xy[0], pose[1] - xy[1]
+            d = math.hypot(dx, dy)
+            if d > c.face_closer_m + 0.15:
+                gx, gy = xy[0] + dx * c.face_closer_m / d, xy[1] + dy * c.face_closer_m / d
+                goal = SimpleNamespace(x=gx, y=gy, yaw=math.atan2(xy[1] - gy, xy[0] - gx), mode="closer",
+                                       reason=f"never saw a face {d:.1f} m away: moving to {c.face_closer_m:g} m "
+                                              "to check again")
+                self.face_closer_done = True
+                self._start_move(now, goal, f"{why}, never saw a face: {goal.mode} -> ({gx:.2f}, {gy:.2f}): "
+                                            f"{goal.reason}")
+                return
+        self._reject(now, why)
+
+    def _start_move(self, now, goal, reason):
+        self._go(MOVE, now, reason)
+        self.goal, self.goal_sent_at, self.goal_acked = goal, now, False
+        self._emit("send_goal", x=goal.x, y=goal.y, yaw=getattr(goal, "yaw", None), mode=goal.mode,
+                   reason=goal.reason)
 
     def _reject(self, now, why):
         """The person being checked is not the one: remember where, then search on."""
@@ -361,13 +405,20 @@ class SearchMachine:
             return self._flush()
         if goal_xy is not None and (abs(goal_xy[0] - self.goal.x) > 0.15 or abs(goal_xy[1] - self.goal.y) > 0.15):
             return self._flush()             # about some other goal (e.g. someone at the goto prompt)
+        self.goal_mode = self.goal.mode
         if state in ("ARRIVED", "FAILED", "BLOCKED", "CANCELED"):
             self.goal = None                 # finished: nothing left to cancel
         if state == "SENT":
             self.goal_acked = True
         elif state == "ARRIVED":
             self.failures = 0
-            self._go(SETTLE, now, "arrived at the goal")
+            if self.goal_mode == "closer" and self.candidate is not None:
+                self._go(VERIFY, now, "closer to the person: checking their face again "
+                                      f"(up to {self.cfg.face_attempts} tries)")
+            else:
+                self._go(SETTLE, now, "arrived at the goal")
+        elif state in ("FAILED", "BLOCKED") and self.goal_mode == "closer" and self.candidate is not None:
+            self._reject(now, f"could not get closer ({state.lower()}: {message})")   # no retry loop
         elif state in ("FAILED", "BLOCKED"):
             self._fail(now, f"navigation {state.lower()}: {message}")
         elif state == "CANCELED":
@@ -394,6 +445,8 @@ class SearchMachine:
         """robot_pose: (x, y, yaw) in the map frame, or None if TF is not available."""
         c = self.cfg
         self.now = now
+        if robot_pose is not None:
+            self.pose = robot_pose
         if self.state == COUNTDOWN:
             waited = now - self.since
             if waited >= c.countdown_s and (not self.speech_active
@@ -445,14 +498,19 @@ class SearchMachine:
                 else:
                     self._reject(now, f"face_node did not answer in {c.face_start_timeout_s:g} s")
             elif waited > c.face_max_s:
-                self._reject(now, f"face check took over {c.face_max_s:g} s ({self.face_tries} checks)")
+                self._no_match(now, f"face check took over {c.face_max_s:g} s ({self.face_tries} checks)")
         elif self.state == MOVE:
+            driving = now - self.since
+            through = self.goal is not None and getattr(self.goal, "mode", "") in ("approach", "closer")
+            limit = c.approach_max_s if through else c.move_period_s
             if not self.goal_acked and now - self.goal_sent_at > c.goal_ack_timeout_s:
                 self._fail(now, "navigation did not take the goal (is goto_point.py / nav.launch.py running?)")
-            elif now - self.since >= c.move_period_s:
+            elif driving >= limit and getattr(self.goal, "mode", None) == "closer" and self.candidate is not None:
+                self._reject(now, f"could not get closer in {limit:g} s")
+            elif driving >= limit:
                 if self.goal_acked:
                     self.failures = 0
-                self._go(SETTLE, now, f"{c.move_period_s:g} s of driving: stopping to sense")
+                self._go(SETTLE, now, f"{limit:g} s of driving: stopping to sense")
         return self._flush()
 
     def _decide(self, now, robot_pose):
@@ -465,9 +523,7 @@ class SearchMachine:
         if goal is None:
             self._go(SETTLE, now, f"no goal: {info.get('reason', '?')}{note}", pause=self.cfg.no_goal_pause_s)
             return
-        self._go(MOVE, now, f"{goal.mode} -> ({goal.x:.2f}, {goal.y:.2f}): {goal.reason}{note}")
-        self.goal, self.goal_sent_at, self.goal_acked = goal, now, False
-        self._emit("send_goal", x=goal.x, y=goal.y, mode=goal.mode, reason=goal.reason)
+        self._start_move(now, goal, f"{goal.mode} -> ({goal.x:.2f}, {goal.y:.2f}): {goal.reason}{note}")
 
     def calls_at_stop(self, cycle):
         """Does stop number `cycle` (1 = the first of the round) call "Marco"? Explore first, see the top."""

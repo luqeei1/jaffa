@@ -329,3 +329,70 @@ def not_here_likelihood(xy, radius=1.0, keep=0.05):
     inner = 0.7 * radius
     t = np.clip((d - inner) / max(radius - inner, 1e-9), 0.0, 1.0)     # 0 inside, 1 at the edge
     return keep + (1.0 - keep) * t
+
+
+def bearings_agree(xy_a, angle_a, xy_b, angle_b, tolerance=math.radians(30.0), max_range=8.0, min_range=0.3):
+    """Can one child explain both Polo bearings? True if some point along bearing a (min_range to
+    max_range from xy_a) lies within tolerance of bearing b as seen from xy_b (and at least
+    min_range from it). From the same spot that is simply |angle_a - angle_b| <= tolerance; from two
+    spots it means the two wedges cross in front of both microphones.
+
+    9 Dec 21:39: the first Polo said +48 deg, the second -40 deg; the child was at -40.
+    """
+    xy_a, xy_b = np.asarray(xy_a, dtype=float), np.asarray(xy_b, dtype=float)
+    r = np.arange(min_range, max_range + 1e-9, 0.1)
+    px, py = xy_a[0] + r * math.cos(angle_a), xy_a[1] + r * math.sin(angle_a)
+    dx, dy = px - xy_b[0], py - xy_b[1]
+    off = np.abs(np.arctan2(np.sin(np.arctan2(dy, dx) - angle_b), np.cos(np.arctan2(dy, dx) - angle_b)))
+    return bool(np.any((off <= tolerance) & (np.hypot(dx, dy) >= min_range)))
+
+
+def steady_bearing(frames, cluster=math.radians(8.0), min_fraction=0.2, min_frames=2):
+    """The direction one camera-like sensor kept seeing someone in, when it never had a position.
+
+    frames: dicts with "bearings": [(origin_xy, map angle, std, confidence)] (people with a direction
+    but no depth). Bearings join the group whose mean direction is within `cluster`; the group seen in
+    the most frames is kept if it is in at least min_fraction of ALL frames and min_frames frames.
+    Returns {"origin_xy", "angle", "std", "confidence", "fraction"} or None.
+    """
+    groups = []                     # [{"vec": complex sum, "frames": set, "items": [...]}]
+    for index, frame in enumerate(frames):
+        for origin, angle, std, conf in frame.get("bearings", []):
+            unit = complex(math.cos(angle), math.sin(angle))
+            best, best_d = None, cluster
+            for g in groups:
+                d = abs(math.atan2(math.sin(angle - math.atan2(g["vec"].imag, g["vec"].real)),
+                                   math.cos(angle - math.atan2(g["vec"].imag, g["vec"].real))))
+                if d <= best_d:
+                    best, best_d = g, d
+            if best is None:
+                best = {"vec": 0j, "frames": set(), "items": []}
+                groups.append(best)
+            best["vec"] += unit
+            best["frames"].add(index)
+            best["items"].append((np.asarray(origin, dtype=float), angle, float(std), float(conf)))
+    if not groups or not frames:
+        return None
+    g = max(groups, key=lambda g: (len(g["frames"]), abs(g["vec"])))
+    fraction = len(g["frames"]) / len(frames)
+    if fraction < min_fraction or len(g["frames"]) < min_frames:
+        return None
+    items = g["items"]
+    return {"origin_xy": np.median(np.array([o for o, _, _, _ in items]), axis=0),
+            "angle": float(math.atan2(g["vec"].imag, g["vec"].real)),
+            "std": float(np.median([s for _, _, s, _ in items])),
+            "confidence": float(np.mean([c for _, _, _, c in items])),
+            "fraction": fraction}
+
+
+def bearing_likelihood(origin_xy, angle, std, min_range=0.5, max_range=8.0, floor=0.3):
+    """Someone is in this direction (a thermal box without depth), distance unknown: an angular
+    Gaussian of width std between min_range and max_range from origin_xy, floor elsewhere.
+    floor 0.3 = the wedge counts ~3x: less than a placed thermal person (~5x), it says nothing about
+    the distance and the person may be anyone warm."""
+    dx, dy = sf.XX - origin_xy[0], sf.YY - origin_xy[1]
+    distance = np.hypot(dx, dy)
+    error = np.arctan2(np.sin(np.arctan2(dy, dx) - angle), np.cos(np.arctan2(dy, dx) - angle))
+    wedge = np.exp(-0.5 * (error / max(std, 1e-3)) ** 2)
+    wedge[(distance < min_range) | (distance > max_range)] = 0.0
+    return floor + (1.0 - floor) * wedge

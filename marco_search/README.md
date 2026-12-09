@@ -38,8 +38,8 @@ flowchart LR
 | `SENSE/settle` | The goal is cancelled and the robot comes to rest | 0.8 s |
 | `SENSE/call` | The camera detector switches on and Marco says "Marco" | the 0.7 s clip |
 | `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 2 calls per stop, then carry on. **Explore first:** stops 1-3 of a round only look (camera + thermal, 3 s, no "Marco"); from stop 4 every 2nd stop calls | 3.7 + 1.3 s per call, 3 s at a look-only stop |
-| `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
-| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass | at most 10 s |
+| `SENSE/update` | The camera switches off and the belief map applies this stop's evidence (radar, thermal, then camera). The planner waits for the last of them (`sense_closed`), so it always sees the camera's update | under 2 s |
+| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass. An `approach` (and a face check's `closer` move) is not cut off at 10 s: it drives to its goal and stops once (at most 40 s, `search.approach_max_s`) | at most 10 s |
 
 The cycle then repeats. A person close in front of the camera gives `VERIFY/face` (the face check
 below), and a matching face gives `FOUND`. An e-stop gives `PAUSED`.
@@ -55,7 +55,8 @@ counts; after 6 checks in a row with no face he says "Look at me, please!" (`fac
 | Result | What happens |
 |---|---|
 | A check matches (face distance ≤ 0.50) | `FOUND`, Marco says "found you" |
-| 15 checks without a match (a check with no face in view counts too) | Not the child. Back to `SENSE/settle`. That person is not checked again for 60 s (within 1 m of where they stood), and the belief map is told "not here": its belief there drops to 5 % and camera, radar and thermal people there are left out for those 60 s |
+| 15 checks and no face was ever in view (they may be turned away, or too far for the detector) | The robot drives to 1 m from them, facing them (`search.face_closer_m`), and checks again, once. 9 Dec: a person 1.5 m away was rejected without a face ever being seen; at 1.2 m a face was found in about 9 s |
+| 15 checks without a match (a face that does not match, or still no face after moving closer) | Not the child. Back to `SENSE/settle`. That person is not checked again for 60 s (within 1 m of where they stood), and the belief map is told "not here": its belief there drops to 5 % and camera, radar and thermal people there are left out for those 60 s |
 | `face_node` does not answer within 8 s | `FOUND` anyway, logged as "WITHOUT a face check" (`search.face_unavailable_found`) |
 
 `face_node` runs on `marco_face_detection/face_env`'s Python (it has DeepFace). It uses
@@ -101,7 +102,8 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
   targets that stay within 0.5 m of each other across frames count as one person, and a person
   seen in at least 30 % of the frames is applied as one update (a Gaussian, 0.3 m wide). The radar
   sees every person, child or adult, so one radar person counts about 5x, less than a camera
-  sighting (about 20x). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
+  sighting (about 50x, `camera_floor` 0.02 since 9 Dec; 20x before, when one Polo wedge could
+  outweigh the camera seeing the child). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
   keeps 70 %: a child keeping still may not show up. The radar never ends the search: `FOUND`
   is still the camera's.
 - **Thermal (OAK Thermal, on by default; `thermal:=false` / `THERMAL=0 run_demo.sh` without it).** Handled like the camera: when the stop ends, the
@@ -110,8 +112,12 @@ Evidence is applied once per stop, so the same measurement is never multiplied i
   the same person, and the two are not independent. When the RealSense saw two people and only one
   is warm, the thermal update moves the belief to the warm one. If nothing warm was seen, the
   belief inside the thermal view (0.5 to 3.5 m) keeps 70 %. A box without RealSense depth (a
-  person beyond the depth range) only has a direction: it makes no update, neither a person nor a
-  miss. Thermal never ends the search either.
+  person beyond the depth range) only has a direction: if no box had depth during the stop, the
+  direction seen in at least 20 % of the frames is applied as a wedge (0.5 to 8 m, counts about 3x,
+  `thermal_bearing_*`). Thermal never ends the search either.
+- **Polo agreement.** A Polo bearing that no earlier Polo of the round agrees with (the two wedges
+  do not cross within 30°) is applied 1.5x wider (`polo_lone_std_scale`). 9 Dec: the first bearing
+  said +48°, the second −40°, and the child was at −40°. A second, agreeing bearing counts in full.
 
 The planner reads the whole belief map, not just its peak:
 
@@ -120,7 +126,8 @@ The planner reads the whole belief map, not just its peak:
 | `explore` | The belief is spread out, for example after one bearing | 1.5 m towards the direction holding the most belief. The next bearing, from a new spot, crosses the first one |
 | `approach` | At least 25 % of the belief lies within 0.75 m of the peak | 1.0 m short of the peak, facing it |
 | `look` | Near the peak but not facing it | A short step that turns the camera onto it |
-| `scan` | No evidence yet, or at the peak with nobody seen | Turn 60° and creep 0.5 m |
+| `turn` | No evidence yet, or at the peak with nobody seen | Turn 60° on the spot (a goal with a heading on `/goto/pose`). At most 5 turns a round (the first view + 5 turns = all round), then `explore` towards the belief not yet looked at |
+| `scan` | The same, with `planner.scan_turn_in_place: false` | Turn 60° and creep 0.5 m. 9 Dec: Nav2 counts a goal reached within 0.27 m, so this drove a 0.5 m hexagon back to the start (13 stops in the 21:34 run) |
 
 Every goal is moved to the nearest cell that the Nav2 global costmap says the robot can stand in.
 
@@ -338,7 +345,9 @@ loop. You open and close sensing stops by hand.
    the peak a red cylinder. One thermal or radar sighting is only ~5x uniform: make a few stops.
 
 **No `/radar/targets` messages** (the topic exists, `ros2 topic hz` shows nothing): radar_publisher
-publishes only fresh frames and logs nothing while none arrive, so a silent radar looks like this.
+publishes only fresh frames, so a silent radar looks like this. Since 9 Dec it warns every 10 s
+("no frames from the LD2450 for N s"), the Diagnostics row "health/radar_publisher" says "running but
+no frames", and `/radar/targets` is in the bag (all five demo runs on 9 Dec had no radar at all).
 Usually the LD2450 is not powered: it needs its own 5 V supply, with that supply's GND joined to the
 USB-UART adapter's GND and the sensor's TX on the adapter's RX. Stop radar_publisher (it holds the
 port) and check the sensor alone, or watch it live in a browser (forward port 8050), from the repo root:

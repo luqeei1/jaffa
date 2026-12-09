@@ -21,6 +21,10 @@ Other programs (e.g. the belief map) send goals without the prompt:
     /goto/goal   geometry_msgs/PointStamped   frame_id "" or "start" = the fixed start
                           frame; "base_link" = relative to the robot right now; any other TF frame
                           (e.g. "map") is transformed to map as-is.
+    /goto/pose   geometry_msgs/PoseStamped    the same, and end at the pose's heading (same frames;
+                          in "start" the heading is relative to the start heading). A pose at the
+                          robot's own position turns it on the spot (Regulated Pure Pursuit's
+                          rotate-to-heading); marco_search uses it to look round (9 Dec).
     /goto/cancel          std_msgs/Empty               cancel the current goal
 Every alert is also published, for programs to react to:
     /goto/status          std_msgs/String, JSON: {"state", "message", "goal": [x, y] (map),
@@ -103,6 +107,7 @@ class GotoPoint(Node):
         self.planner = ActionClient(self, ComputePathToPose, 'compute_path_to_pose')
         self.status_pub = self.create_publisher(String, '/goto/status', 10)
         self.create_subscription(PointStamped, '/goto/goal', self.on_goal_topic, 10)
+        self.create_subscription(PoseStamped, '/goto/pose', self.on_pose_topic, 10)
         self.create_subscription(Empty, '/goto/cancel', lambda _m: self.cancel(), 10)
         self.create_subscription(Path, '/plan', self.on_plan, 10)
         self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
@@ -264,7 +269,8 @@ class GotoPoint(Node):
             print(f'  note: target is in unmapped space ({"outside the map" if cost == "outside" else "unknown"})')
 
         goal = self._pose(gx, gy, gyaw)
-        if self.precheck and self.planner.wait_for_server(timeout_sec=1.0):
+        # A turn on the spot has no path to check (and a zero-length plan request may fail: BLOCKED).
+        if self.precheck and straight >= 0.1 and self.planner.wait_for_server(timeout_sec=1.0):
             req = ComputePathToPose.Goal(goal=goal, use_start=False)
             self.planner.send_goal_async(req).add_done_callback(
                 lambda f: self._on_plan_accepted(f, seq, goal, straight))
@@ -383,6 +389,10 @@ class GotoPoint(Node):
 
     def on_goal_topic(self, msg):
         self.go(msg.point.x, msg.point.y, frame=msg.header.frame_id or None)
+
+    def on_pose_topic(self, msg):
+        p = msg.pose.position
+        self.go(p.x, p.y, yaw_deg=math.degrees(yaw_of(msg.pose.orientation)), frame=msg.header.frame_id or None)
 
     def on_scan(self, scan):
         with self.lock:

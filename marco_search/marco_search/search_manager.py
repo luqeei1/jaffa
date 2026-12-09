@@ -9,7 +9,8 @@ search.face_attempts checks and the search goes on, ignoring that person for the
 
 Talks to:
   navigation  /goto/goal (geometry_msgs/PointStamped, map frame) and /goto/cancel (Empty), read by
-              p3at_real goto_point.py --listen, which runs Nav2. Results come back on /goto/status
+              p3at_real goto_point.py --listen, which runs Nav2. A goal with a heading (a turn on the
+              spot, or moving closer to face someone) goes on /goto/pose (PoseStamped) instead. Results come back on /goto/status
               (JSON). The robot only ever moves through Nav2 -> collision monitor -> cmd_vel_mux.
   voice       /marco/speech/say (String clip name), /marco/speech/active (Bool) from speech_node
   sensing     /marco/search/sensing (Bool, latched): true while stopped to look and listen.
@@ -44,7 +45,7 @@ import numpy as np
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, PointStamped, PoseStamped
+from geometry_msgs.msg import Point, PointStamped, PoseArray, PoseStamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from rclpy.time import Time
@@ -89,10 +90,12 @@ class SearchManager(Node):
         self.last_seen = {}               # input name -> time last heard from
         self.pose = None
         self.last_phase = None
+        self.turns_done = 0               # turn-on-the-spot goals this round (planner.scan_turns)
 
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
         self.goal_pub = self.create_publisher(PointStamped, "/goto/goal", 10)
+        self.pose_goal_pub = self.create_publisher(PoseStamped, "/goto/pose", 10)
         self.cancel_pub = self.create_publisher(Empty, "/goto/cancel", 10)
         self.say_pub = self.create_publisher(String, "/marco/speech/say", 10)
         self.sensing_pub = self.create_publisher(Bool, "/marco/search/sensing", LATCHED)
@@ -120,6 +123,9 @@ class SearchManager(Node):
         self.create_subscription(String, "/marco/face/result", self.on_face, 10)
         if self.use_costmap:
             self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_costmap, 1)
+        if self.radar_expected:            # only to tell a silent radar from a running one (9 Dec)
+            self.create_subscription(PoseArray, "/radar/targets",
+                                     lambda _m: self.last_seen.__setitem__("radar", self.now()), 10)
 
         self.set_sensing(False)
         self.set_face(False)
@@ -169,6 +175,7 @@ class SearchManager(Node):
                 self.set_sensing(data["on"])
             elif kind == "reset_belief":
                 self.reset_pub.publish(Empty())
+                self.turns_done = 0
             elif kind == "face":
                 self.set_face(data["on"])
             elif kind == "reject_person":
@@ -190,16 +197,20 @@ class SearchManager(Node):
             self.face_pub.publish(Bool(data=on))
 
     def send_goal(self, goal):
-        msg = PointStamped()
-        msg.header.stamp, msg.header.frame_id = self.get_clock().now().to_msg(), self.map_frame
-        msg.point.x, msg.point.y = float(goal["x"]), float(goal["y"])
-        self.goal_pub.publish(msg)
         viz = PoseStamped()
-        viz.header = msg.header
-        viz.pose.position.x, viz.pose.position.y = msg.point.x, msg.point.y
-        yaw = 0.0 if self.pose is None else math.atan2(goal["y"] - self.pose[1], goal["x"] - self.pose[0])
-        q = quat_from_yaw(yaw)
+        viz.header.stamp, viz.header.frame_id = self.get_clock().now().to_msg(), self.map_frame
+        viz.pose.position.x, viz.pose.position.y = float(goal["x"]), float(goal["y"])
+        yaw = goal.get("yaw")
+        if yaw is None:
+            msg = PointStamped()
+            msg.header = viz.header
+            msg.point.x, msg.point.y = viz.pose.position.x, viz.pose.position.y
+            self.goal_pub.publish(msg)
+            yaw = 0.0 if self.pose is None else math.atan2(goal["y"] - self.pose[1], goal["x"] - self.pose[0])
+        q = quat_from_yaw(float(yaw))
         viz.pose.orientation.x, viz.pose.orientation.y, viz.pose.orientation.z, viz.pose.orientation.w = q
+        if goal.get("yaw") is not None:
+            self.pose_goal_pub.publish(viz)   # goto_point: drive there and end at this heading
         self.goal_viz_pub.publish(viz)
 
     def plan(self, robot_pose):
@@ -207,7 +218,10 @@ class SearchManager(Node):
             return None, {"reason": "no belief map yet (is belief_node running?)"}
         probability, XX, YY, _ = self.belief
         costmap = self.costmap if self.use_costmap else None
-        goal, info = choose_goal(probability, XX, YY, robot_pose[:2], robot_pose[2], self.planner_cfg, costmap)
+        goal, info = choose_goal(probability, XX, YY, robot_pose[:2], robot_pose[2], self.planner_cfg, costmap,
+                                 turns_done=self.turns_done)
+        if goal is not None and goal.mode == "turn":
+            self.turns_done += 1
         if costmap is None and self.use_costmap:
             info["note"] = "no Nav2 global costmap yet: goal not checked for obstacles"
         return goal, info
@@ -311,6 +325,7 @@ class SearchManager(Node):
             "audio_node": self.count_publishers("/marco/audio/sound_event") > 0,
             "person_node": self.count_publishers("/marco/person/detections") > 0,
             "radar_publisher": self.count_publishers("/radar/targets") > 0,
+            "radar_frame_age_s": age("radar"),
             "thermal_node": self.count_publishers("/marco/thermal/detections") > 0,
             "face_node": self.count_publishers("/marco/face/result") > 0,
             "nav2_costmap_age_s": age("costmap"),
@@ -410,8 +425,15 @@ class SearchManager(Node):
         health("person_node", h["person_node"], "running" + ("" if cam is None else f", last frame {cam} s ago"),
                "not running: no camera evidence and no 'found'", WARN)
         if self.radar_expected or h["radar_publisher"]:
-            health("radar_publisher", h["radar_publisher"], "running",
-                   "not running: no radar evidence (is the LD2450 plugged in?)", WARN)
+            radar_age = h["radar_frame_age_s"]
+            if not h["radar_publisher"]:
+                health("radar_publisher", False, "", "not running: no radar evidence (is the LD2450 plugged in?)",
+                       WARN)
+            else:   # 9 Dec: running all evening, port open, 0 frames: the sensor sent nothing
+                health("radar_publisher", radar_age is not None and radar_age < 3.0,
+                       f"running, last frame {radar_age} s ago",
+                       "running but no frames " + ("ever" if radar_age is None else f"for {radar_age} s")
+                       + ": the LD2450 sends nothing (its battery? TX/RX/GND wires?)", WARN)
         if self.search_cfg.face_check:
             health("face_node", h["face_node"], "running",
                    "not running: a close person is found WITHOUT a face check" if self.search_cfg.face_unavailable_found

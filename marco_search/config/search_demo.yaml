@@ -22,9 +22,17 @@ belief_node:
     audio_max_reliability: 0.8      # cap on how much one bearing counts against uniform clutter
     polo_min_confidence: 0.15       # a recognised Polo with a weaker direction than this is ignored.
                                     # Weak bearings count weakly anyway (reliability = confidence)
+    # A Polo that no earlier Polo of the round agrees with is widened (9 Dec 21:39: the first bearing
+    # was +48 deg, the child at -40 deg). Agree = the two wedges cross within polo_agree_deg.
+    polo_lone_std_scale: 1.5        # 1 = off
+    polo_agree_deg: 30.0
+    polo_agree_range_m: 8.0
+    polo_memory_s: 120.0
     # Camera
     camera_min_confidence: 0.4
-    camera_floor: 0.05              # one sighting counts ~20x (was 1e-6: one sighting outweighed every Polo)
+    # One sighting counts ~1/camera_floor x. 0.02 = ~50x (9 Dec; 0.05 = ~20x let a Polo wedge outweigh
+    # the camera seeing the child three stops running; 1e-6 on 3 Dec outweighed every Polo).
+    camera_floor: 0.02
     # false (3 Dec): only one camera update per sensing stop. With onlookers (2-4 people in view) the
     # updates every 2 s while driving piled up on them and pulled the robot to the crowd.
     camera_outside_sensing: false
@@ -43,7 +51,7 @@ belief_node:
     radar_cluster_radius_m: 0.5     # targets this close across frames are the same person
     radar_min_fraction: 0.3         # seen in at least 30 % of the stop's frames, else a ghost
     radar_std_m: 0.3                # position spread of one radar person
-    radar_floor: 0.2                # one radar person counts ~5x (camera sighting ~20x)
+    radar_floor: 0.2                # one radar person counts ~5x (camera sighting ~50x)
     radar_apply_misses: true        # nobody on the radar -> less likely inside its view
     radar_miss_p_detect: 0.3        # kept low: a child keeping still may not show up on the radar
     radar_min_frames: 5             # fewer frames in a stop = radar not running, no update
@@ -55,6 +63,13 @@ belief_node:
     thermal_miss_p_detect: 0.3      # kept low: the RealSense miss already covers most of the same view
     thermal_miss_max_range_m: 3.5   # thermal distances come from the RealSense depth: same trusted range
     thermal_min_frames: 3           # fewer frames in a stop = thermal_node not running, no update
+    # Someone warm but never with depth (beyond the RealSense range): their direction as a wedge.
+    thermal_bearing_enabled: true
+    thermal_bearing_floor: 0.3      # the wedge counts ~3x (a placed thermal person ~5x)
+    thermal_bearing_min_std_deg: 3.0
+    thermal_bearing_min_range_m: 0.5
+    thermal_bearing_max_range_m: 8.0
+    thermal_bearing_min_fraction: 0.2   # seen in that direction in at least 20 % of the stop's frames
     not_here_radius_m: 1.0          # a person whose face failed: belief and later sightings within this are dropped
     not_here_keep: 0.05             # the belief there keeps 5 % of its weight
     not_here_forget_s: 60.0         # people there count again after this (keep = search.reject_forget_s)
@@ -123,6 +138,7 @@ search_manager:
     use_costmap: true               # move goals out of obstacles using /global_costmap/costmap
     search:
       move_period_s: 10.0           # stop and sense at least this often while driving (code default 5.0; 10 s on 3 Dec)
+      approach_max_s: 40.0          # an approach (or face-check "closer" move) drives to its goal, at most this long
       settle_s: 0.8
       call_marco: true
       marco_clip: marco
@@ -164,6 +180,8 @@ search_manager:
       face_reprompt_clip: look_at_me  # "Look at me, please!" ...
       face_prompt_every: 6          # ... after 6 checks in a row with no face (~3 s). While Marco speaks
                                     # only a match counts, so the person has time to turn round
+      face_closer: true             # no face in any check: drive to face_closer_m from them, check again (once)
+      face_closer_m: 1.0            # 9 Dec: face found at 1.2 m in ~9 s, never at 1.5 m in 36 s
       # Hiding time: run_demo.sh sends "countdown" when the phone app uploads a photo. Marco counts
       # "ten ... one, ready or not, here I come!" (marco_audio/clips/countdown.wav, 12.5 s) and the
       # round starts when the clip ends. "start" skips the countdown, "stop" cancels it.
@@ -180,9 +198,11 @@ search_manager:
       angle_bin_deg: 10.0
       look_heading_tol_deg: 30.0
       min_goal_distance_m: 0.4
-      scan_when_no_evidence: true   # no Polo yet: turn and creep so the camera sees somewhere new
+      scan_when_no_evidence: true   # no evidence yet: turn so the camera sees somewhere new
       scan_turn_deg: 60.0
-      scan_step_m: 0.5
+      scan_turn_in_place: true      # turn on the spot (false = the old turn + creep, which drove in circles)
+      scan_turns: 5                 # 5 x 60 deg + the first view = all round, once per round; then explore
+      scan_step_m: 0.5              # scan_turn_in_place false only
       free_cost_max: 60
       fallback_cost_max: 90         # nothing <= 60 in reach (cluttered room): accept up to 90 (99 = touching)
       allow_unknown: true

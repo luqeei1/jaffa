@@ -26,6 +26,8 @@ def wedge(theta, s=math.radians(8)):
 def test_uniform_belief_scans_or_waits():
     uniform = np.full(XX.shape, 1 / XX.size)
     goal, info = choose_goal(uniform, XX, YY, (0, 0), 0.0, PlannerConfig())
+    assert goal.mode == "turn"
+    goal, info = choose_goal(uniform, XX, YY, (0, 0), 0.0, PlannerConfig(scan_turn_in_place=False))
     assert goal.mode == "scan"
     goal, info = choose_goal(uniform, XX, YY, (0, 0), 0.0, PlannerConfig(scan_when_no_evidence=False))
     assert goal is None and "no" in info["reason"]
@@ -51,7 +53,7 @@ def test_near_peak_turns_to_face_it_then_scans():
     goal, _ = choose_goal(belief, XX, YY, (0.2, 0.0), math.radians(120), PlannerConfig())
     assert goal.mode == "look"
     goal, _ = choose_goal(belief, XX, YY, (0.2, 0.0), 0.0, PlannerConfig())
-    assert goal.mode == "scan"
+    assert goal.mode == "turn"
 
 
 def test_goal_in_a_wall_moves_to_free_space():
@@ -89,3 +91,28 @@ def test_free_cell_preferred_over_fallback():
     costmap = Costmap(-5.0, -5.0, 0.1, data)
     goal, info = choose_goal(gaussian(3.0, 0.0, 0.3), XX, YY, (0.0, 0.0), 0.0, PlannerConfig(), costmap)
     assert costmap.cost(goal.x, goal.y) == 0 and "near_obstacles" not in info
+
+
+def test_no_evidence_turns_on_the_spot_then_explores():
+    """9 Dec 21:34: turn 60 deg + creep 0.5 m drove a 0.5 m hexagon back to the start, 13 times."""
+    uniform = np.full(XX.shape, 1 / XX.size)
+    config = PlannerConfig(scan_turns=5, scan_turn_deg=60.0)
+    yaw = 0.3
+    for done in range(5):
+        goal, _ = choose_goal(uniform, XX, YY, (0.5, -0.2), yaw, config, turns_done=done)
+        assert goal.mode == "turn"
+        assert (goal.x, goal.y) == (0.5, -0.2)                     # stays where it is
+        turned = math.atan2(math.sin(goal.yaw - yaw), math.cos(goal.yaw - yaw))
+        assert turned == pytest.approx(math.radians(60))
+        yaw = goal.yaw
+    goal, _ = choose_goal(uniform, XX, YY, (0.5, -0.2), yaw, config, turns_done=5)
+    assert goal.mode == "explore" and "looked all round" in goal.reason
+    assert math.hypot(goal.x - 0.5, goal.y + 0.2) == pytest.approx(1.5, abs=0.05)
+
+
+def test_explore_after_turns_heads_for_the_belief_not_yet_looked_at():
+    belief = np.ones(XX.shape)
+    belief[XX > 0] = 0.5                     # camera misses lowered everything in front
+    belief /= belief.sum()
+    goal, _ = choose_goal(belief, XX, YY, (0, 0), 0.0, PlannerConfig(min_peak_ratio=3.0), turns_done=5)
+    assert goal.mode == "explore" and goal.x < 0
