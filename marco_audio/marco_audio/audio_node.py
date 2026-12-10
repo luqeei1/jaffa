@@ -237,7 +237,12 @@ class AudioNode(Node):
                 self.blocks.put(indata.copy())
 
             self.stream = sd.InputStream(device=index, channels=ma.N_CHANNELS, samplerate=FS,
-                                         dtype="float32", blocksize=BLOCK, callback=callback)
+                                         dtype="float32", blocksize=BLOCK, callback=callback,
+                                         # 250 ms driver buffer (default "low" is a few tens of ms):
+                                         # a busy CPU can now be late to the callback without losing
+                                         # samples (392 overflows in the 10 Dec 22:44 run). Blocks are
+                                         # still 20 ms; audio may just arrive up to ~0.25 s later.
+                                         latency=0.25)
             self.stream.start()
             self.get_logger().info(
                 f"Listening to device {index}: {sd.query_devices(index)['name']}. "

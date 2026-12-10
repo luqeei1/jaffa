@@ -77,6 +77,9 @@ ARGS = [
     ("polo_trigger_db", "10",
      "marco_audio: dB above the room's background a sound needs to count (audio_node's own default is 20; "
      "lower = hears quieter Polos)"),
+    ("polo_kws_min_conf", "0.5",
+     "marco_audio: Vosk confidence a word needs to count (audio_node's own default is 0.6; 10 Dec: a "
+     "real Polo at 0.58 was dropped)"),
     ("any_sound", "false", "true = any sound with a direction counts as Polo (use when Vosk is not installed)"),
     # Defaults = mounting.txt (2026-12-03), converted to base_link (robot centre at axle height,
     # 0.11 m above the floor): mic 113 cm above the floor -> z 1.02, camera 105 cm -> z 0.94.
@@ -220,7 +223,8 @@ def _setup(context):
             audio_args = {"mic_x": _text(context, "mic_x"), "mic_y": _text(context, "mic_y"),
                           "mic_z": _text(context, "mic_z"), "mic_yaw_deg": _text(context, "mic_yaw_deg"),
                           "keywords": _text(context, "keywords"),
-                          "trigger_db": _text(context, "polo_trigger_db")}
+                          "trigger_db": _text(context, "polo_trigger_db"),
+                          "kws_min_conf": _text(context, "polo_kws_min_conf")}
             if _text(context, "device"):
                 audio_args["device"] = _text(context, "device")
             out.append(IncludeLaunchDescription(
