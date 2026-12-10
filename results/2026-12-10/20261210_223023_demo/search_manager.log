@@ -1,0 +1,50 @@
+[INFO] [1796941910.472726511] [search_manager]: Ready. Start the search with:  ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
+[INFO] [1796941930.122431845] [search_manager]: command: countdown
+[INFO] [1796941930.228298672] [search_manager]: COUNTDOWN: hiding time: counting for 10 s
+[INFO] [1796941930.619762065] [search_manager]: command: countdown
+[INFO] [1796941930.620883608] [search_manager]: the countdown is already running
+[INFO] [1796941931.260492494] [search_manager]: command: countdown
+[INFO] [1796941931.261588819] [search_manager]: the countdown is already running
+[INFO] [1796941943.348317032] [search_manager]: SENSE/settle: hiding time is up: round started
+[INFO] [1796941944.117060326] [search_manager]: SENSE/call: cycle 1: looking (exploring first: Marco from stop 4)
+[INFO] [1796941944.118645436] [search_manager]: SENSE/listen: camera on
+[INFO] [1796941947.161834002] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796941947.371344347] [search_manager]: MOVE: turn -> (0.00, 0.00): no evidence yet (peak 1.0x uniform): turning +60 deg on the spot (turn 1/5)
+[INFO] [1796941950.122711012] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796941950.962714635] [search_manager]: SENSE/call: cycle 2: looking (exploring first: Marco from stop 4)
+[INFO] [1796941950.971065865] [search_manager]: SENSE/listen: camera on
+[INFO] [1796941954.065585853] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796941954.518074698] [search_manager]: MOVE: explore -> (1.03, 1.05): belief spread out: heading +46 deg (12% of belief that way)
+[INFO] [1796941954.881348614] [search_manager]: navigation: OBSTACLE held by the collision monitor: Nav2 is driving but nothing reaches the wheels - something is touching the robot's approach zone (Foxglove: /polygon_approach and /scan)
+[INFO] [1796941964.566944366] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796941965.370052933] [search_manager]: SENSE/call: cycle 3: looking (exploring first: Marco from stop 4)
+[INFO] [1796941965.386989129] [search_manager]: SENSE/listen: camera on
+[INFO] [1796941968.463057350] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796941968.708970573] [search_manager]: MOVE: explore -> (2.00, 1.88): belief spread out: heading +47 deg (10% of belief that way)
+[INFO] [1796941976.355673155] [search_manager]: navigation: OBSTACLE obstacle in the way, 0.8 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796941978.760432267] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796941979.560827621] [search_manager]: SENSE/call: cycle 4: calling Marco
+[INFO] [1796941980.461838229] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796941985.570891547] [search_manager]: SENSE/call: no Polo heard: calling Marco again (2/2)
+[INFO] [1796941986.469686623] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796941991.562062281] [search_manager]: SENSE/update: no Polo after 2 calls: carrying on with the camera
+[INFO] [1796941991.887441171] [search_manager]: MOVE: explore -> (2.91, 2.56): belief spread out: heading +45 deg (14% of belief that way)
+[INFO] [1796941992.992735673] [search_manager]: navigation: OBSTACLE held by the collision monitor: Nav2 is driving but nothing reaches the wheels - something is touching the robot's approach zone (Foxglove: /polygon_approach and /scan)
+[INFO] [1796942001.961873379] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796942002.861311678] [search_manager]: SENSE/call: cycle 5: looking (Marco every 2 stops)
+[INFO] [1796942002.862503111] [search_manager]: SENSE/listen: camera on
+[INFO] [1796942006.021126671] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796942006.364041841] [search_manager]: MOVE: approach -> (7.48, 6.05): child likely at (8.9, 6.7), 26% of belief within 0.75 m
+[INFO] [1796942006.447226963] [search_manager]: SENSE/settle: navigation blocked: no path to the target: obstacles block every route (goal not sent): sensing again
+[INFO] [1796942007.261113787] [search_manager]: SENSE/call: cycle 6: calling Marco
+[INFO] [1796942008.288949092] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796942013.366239017] [search_manager]: SENSE/call: no Polo heard: calling Marco again (2/2)
+[INFO] [1796942014.363243506] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796942019.363637037] [search_manager]: SENSE/update: no Polo after 2 calls: carrying on with the camera
+[INFO] [1796942019.663491788] [search_manager]: MOVE: approach -> (7.48, 6.05): child likely at (8.9, 6.7), 51% of belief within 0.75 m
+[INFO] [1796942019.742206997] [search_manager]: SENSE/settle: navigation blocked: no path to the target: obstacles block every route (goal not sent): sensing again
+[INFO] [1796942020.560358671] [search_manager]: SENSE/call: cycle 7: looking (Marco every 2 stops)
+[INFO] [1796942020.561572248] [search_manager]: SENSE/listen: camera on
+[INFO] [1796942023.562682381] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796942023.771408187] [search_manager]: MOVE: approach -> (7.48, 7.25): child likely at (8.4, 8.0), 61% of belief within 0.75 m
+[WARN] [1796942023.856813704] [search_manager]: PAUSED: navigation blocked: no path to the target: obstacles block every route (goal not sent) (3 times in a row): paused, send 'start' to retry

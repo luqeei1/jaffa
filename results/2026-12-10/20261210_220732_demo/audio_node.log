@@ -1,0 +1,74 @@
+[INFO] [1796940592.031873833] [audio_node]: Keyword spotting is on: listening for marco, polo on channel 1 (model vosk-model-small-en-us-0.15, confidence at least 0.6). Each message now goes out about 1.1 s after its sound started.
+[INFO] [1796940592.035442602] [audio_node]: A game word's direction is measured again from 5 ms before to 30 ms after its start, and scored from its error bar.
+[INFO] [1796940595.734174975] [audio_node]: Listening to device 0: reSpeaker XVF3800 4-Mic Array: USB Audio (hw:0,0). Publishing gcc_phat_robust on /marco/audio/sound_event. Stay quiet for a moment...
+[INFO] [1796940596.268373630] [audio_node]: Background -78 dBFS, so a sound must pass -68 dBFS. Listening.
+[INFO] [1796940602.168768122] [audio_node]: Sound at 4.24 s ignored: Marco was speaking.
+[INFO] [1796940606.020930799] [audio_node]: Sound at 7.01 s ignored: Marco was speaking.
+[INFO] [1796940608.286589741] [audio_node]: Sound at 9.43 s ignored: Marco was speaking.
+[INFO] [1796940610.860910082] [audio_node]: Sound at 11.42 s ignored: Marco was speaking.
+[INFO] [1796940613.071859599] [audio_node]: Sound at 13.74 s ignored: Marco was speaking.
+[INFO] [1796940648.657290821] [audio_node]: Sound at 48.41 s ignored: Marco was speaking.
+[INFO] [1796940650.988458634] [audio_node]: #1: +150.6 deg  (+-3.9)  confidence 1.00  level -67 dBFS  keyword POLO (0.62)  [voice window; first 2 ms said +158.3 deg, confidence 0.00]
+[INFO] [1796940680.006262097] [audio_node]: Sound at 79.31 s ignored: Marco was speaking.
+[INFO] [1796940686.688788712] [audio_node]: Sound at 85.49 s ignored: Marco was speaking.
+[INFO] [1796940718.431058055] [audio_node]: Sound at 117.12 s ignored: Marco was speaking.
+[INFO] [1796940724.945867954] [audio_node]: Sound at 122.79 s ignored: Marco was speaking.
+[INFO] [1796940757.924489466] [audio_node]: Sound at 154.30 s ignored: Marco was speaking.
+[INFO] [1796940762.507735036] [audio_node]: Sound at 159.92 s ignored: Marco was speaking.
+[INFO] [1796940771.050751201] [audio_node]: #2:  +48.8 deg  (+-1.8)  confidence 0.90  level -69 dBFS
+[INFO] [1796940779.466988041] [audio_node]: #3:  +15.7 deg  (+-1.3)  confidence 0.97  level -70 dBFS
+[INFO] [1796940822.028104369] [audio_node]: Sound at 217.09 s ignored: Marco was speaking.
+[INFO] [1796940824.266322066] [audio_node]: Sound at 219.41 s ignored: Marco was speaking.
+[INFO] [1796940833.723230566] [audio_node]: Sound at 228.73 s ignored: Marco was speaking.
+[INFO] [1796940839.384960986] [audio_node]: #4: -168.2 deg  (+-10.6)  confidence 0.00  level -69 dBFS  [inconsistent]
+[INFO] [1796940841.539773976] [audio_node]: #5: +150.0 deg  (+-7.9)  confidence 0.05  level -71 dBFS  [inconsistent]
+[INFO] [1796940843.576408855] [audio_node]: #6: -138.6 deg  (+-1.8)  confidence 0.88  level -69 dBFS
+[INFO] [1796940844.173770965] [audio_node]: #7: -137.6 deg  (+-2.6)  confidence 0.79  level -69 dBFS
+[INFO] [1796940848.015778656] [audio_node]: #8: -120.5 deg  (+-24.1)  confidence 0.00  level -68 dBFS  [inconsistent]
+[INFO] [1796940850.981242253] [audio_node]: #9: -143.4 deg  (+-1.5)  confidence 0.97  level -70 dBFS
+[INFO] [1796940869.258301725] [audio_node]: #10:  +46.6 deg  (+-6.2)  confidence 0.46  level -74 dBFS  [drop pair 2-3]
+[INFO] [1796940873.061992761] [audio_node]: #11: -137.2 deg  (+-5.7)  confidence 0.31  level -72 dBFS
+[INFO] [1796940874.658848919] [audio_node]: #12: -132.4 deg  (+-3.1)  confidence 0.47  level -71 dBFS  [drop mic 0]
+[INFO] [1796940879.937507154] [audio_node]: #13: -175.2 deg  (+-20.7)  confidence 0.00  level -74 dBFS  [inconsistent]
+[INFO] [1796940885.619041787] [audio_node]: #14: +148.2 deg  (+-4.2)  confidence 0.63  level -78 dBFS
+[INFO] [1796940895.138825218] [audio_node]: #15: -135.5 deg  (+-27.9)  confidence 0.00  level -72 dBFS  [inconsistent]
+[INFO] [1796940898.225363257] [audio_node]: #16: -128.7 deg  (+-7.6)  confidence 0.05  level -70 dBFS  [inconsistent]
+[INFO] [1796940900.305672161] [audio_node]: #17:  -70.9 deg  (+-4.2)  confidence 0.62  level -67 dBFS  [drop pair 1-3]
+[INFO] [1796940902.579205474] [audio_node]: #18: -137.3 deg  (+-5.7)  confidence 0.27  level -72 dBFS
+[INFO] [1796940903.225456210] [audio_node]: #19:  -77.1 deg  (+-2.0)  confidence 0.90  level -69 dBFS
+[INFO] [1796940905.938860916] [audio_node]: #20:  -71.0 deg  (+-2.7)  confidence 0.86  level -68 dBFS
+[INFO] [1796940907.783896672] [audio_node]: #21:  -67.0 deg  (+-3.6)  confidence 0.82  level -67 dBFS
+[INFO] [1796940909.621782993] [audio_node]: #22:  -65.8 deg  (+-3.0)  confidence 0.84  level -70 dBFS
+[INFO] [1796940911.867135529] [audio_node]: #23:  -78.4 deg  (+-3.1)  confidence 0.84  level -69 dBFS
+[INFO] [1796940913.939699295] [audio_node]: #24:  -66.7 deg  (+-2.4)  confidence 0.89  level -64 dBFS
+[INFO] [1796940915.784421868] [audio_node]: #25:  -70.0 deg  (+-3.9)  confidence 0.77  level -75 dBFS
+[INFO] [1796940917.827866092] [audio_node]: #26: -133.2 deg  (+-1.7)  confidence 0.95  level -70 dBFS
+[INFO] [1796940921.383710874] [audio_node]: #27: +146.8 deg  (+-1.9)  confidence 0.59  level -70 dBFS  [drop mic 3]
+[INFO] [1796940924.383079947] [audio_node]: #28: +147.9 deg  (+-2.6)  confidence 0.60  level -72 dBFS  [drop mic 0]
+[INFO] [1796940925.460778663] [audio_node]: #29: +151.0 deg  (+-4.4)  confidence 0.55  level -74 dBFS
+[INFO] [1796940927.782326287] [audio_node]: #30: +154.7 deg  (+-6.0)  confidence 0.32  level -70 dBFS  [drop pair 2-3]
+[INFO] [1796940929.978526041] [audio_node]: #31: -175.1 deg  (+-14.4)  confidence 0.00  level -68 dBFS  [inconsistent]
+[INFO] [1796940932.256716226] [audio_node]: #32: +149.8 deg  (+-1.8)  confidence 0.76  level -74 dBFS  [drop pair 1-3]
+[INFO] [1796940935.619987185] [audio_node]: #33: +170.9 deg  (+-3.5)  confidence 0.59  level -70 dBFS  [drop mic 2]
+[INFO] [1796940939.422304209] [audio_node]: #34: +157.6 deg  (+-2.6)  confidence 0.56  level -73 dBFS  [drop mic 3]
+[INFO] [1796940942.858192648] [audio_node]: #35: +114.4 deg  (+-10.8)  confidence 0.21  level -70 dBFS  [drop pair 0-1]
+[INFO] [1796940945.142902160] [audio_node]: #36: +166.5 deg  (+-4.1)  confidence 0.47  level -72 dBFS
+[INFO] [1796940951.658631319] [audio_node]: #37: -158.6 deg  (+-2.5)  confidence 0.59  level -70 dBFS  [drop mic 3]
+[INFO] [1796940954.222147292] [audio_node]: #38: +174.3 deg  (+-4.7)  confidence 0.42  level -69 dBFS  [drop pair 0-2]
+[INFO] [1796940958.139650315] [audio_node]: #39: -167.8 deg  (+-2.0)  confidence 0.54  level -73 dBFS  [drop mic 0]
+[INFO] [1796940959.984199512] [audio_node]: #40: -127.1 deg  (+-3.0)  confidence 0.83  level -72 dBFS
+[INFO] [1796940968.352076774] [audio_node]: #41: +148.5 deg  (+-6.5)  confidence 0.30  level -71 dBFS
+[INFO] [1796940971.950180932] [audio_node]: #42:   +8.5 deg  (+-11.8)  confidence 0.16  level -70 dBFS  [drop pair 1-2]
+[INFO] [1796940984.536098024] [audio_node]: #43: -145.3 deg  (+-48.4)  confidence 0.00  level -71 dBFS  [inconsistent]
+[INFO] [1796940988.626876914] [audio_node]: #44: -117.9 deg  (+-4.2)  confidence 0.56  level -74 dBFS
+[INFO] [1796940991.625964088] [audio_node]: #45: +152.0 deg  (+-9.0)  confidence 0.03  level -75 dBFS  [inconsistent]
+[INFO] [1796940998.615029246] [audio_node]: #46: +169.2 deg  (+-7.4)  confidence 0.17  level -65 dBFS
+[INFO] [1796941000.779590876] [audio_node]: #47:  -87.4 deg  (+-45.2)  confidence 0.00  level -74 dBFS  [inconsistent]
+[INFO] [1796941003.187374712] [audio_node]: #48: -165.4 deg  (+-44.2)  confidence 0.00  level -73 dBFS  [inconsistent]
+[INFO] [1796941005.623734405] [audio_node]: #49: -129.4 deg  (+-2.7)  confidence 0.75  level -72 dBFS
+[INFO] [1796941007.819380101] [audio_node]: #50: -132.9 deg  (+-1.6)  confidence 0.94  level -67 dBFS
+[INFO] [1796941010.178706901] [audio_node]: #51: -137.5 deg  (+-3.3)  confidence 0.66  level -74 dBFS
+[INFO] [1796941012.219016154] [audio_node]: #52: -163.1 deg  (+-7.4)  confidence 0.13  level -72 dBFS
+[INFO] [1796941014.583217260] [audio_node]: #53: -155.5 deg  (+-28.3)  confidence 0.00  level -74 dBFS  [inconsistent]
+[INFO] [1796941018.981958576] [audio_node]: #54: +147.4 deg  (+-2.2)  confidence 0.86  level -75 dBFS
+[INFO] [1796941021.809922632] [audio_node]: #55: -177.1 deg  (+-1.9)  confidence 0.88  level -68 dBFS

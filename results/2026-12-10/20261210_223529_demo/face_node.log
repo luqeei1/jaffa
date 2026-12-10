@@ -1,0 +1,2 @@
+[INFO] [1796942269.674711792] [face_node]: Reference photo loaded: /home/jaffa/jaffa/marco_face_detection/reference.jpg (1 face(s), using the biggest)
+[INFO] [1796942269.676052535] [face_node]: DeepFace SFace ready in 20.0 s; reference /home/jaffa/jaffa/marco_face_detection/reference.jpg (OK); match = distance <= 0.5

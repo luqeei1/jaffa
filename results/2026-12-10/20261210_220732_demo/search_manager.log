@@ -1,0 +1,91 @@
+[INFO] [1796940573.279882598] [search_manager]: Ready. Start the search with:  ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
+[INFO] [1796940600.268113300] [search_manager]: command: countdown
+[INFO] [1796940600.330708848] [search_manager]: COUNTDOWN: hiding time: counting for 10 s
+[INFO] [1796940600.585191763] [search_manager]: command: countdown
+[INFO] [1796940600.586470274] [search_manager]: the countdown is already running
+[INFO] [1796940600.613039396] [search_manager]: command: countdown
+[INFO] [1796940600.614087562] [search_manager]: the countdown is already running
+[INFO] [1796940605.797816877] [search_manager]: command: start
+[INFO] [1796940605.799837046] [search_manager]: SENSE/settle: countdown skipped by the operator: round started
+[INFO] [1796940606.139412009] [search_manager]: command: start
+[INFO] [1796940606.140808732] [search_manager]: already searching
+[INFO] [1796940606.156200168] [search_manager]: command: start
+[INFO] [1796940606.160118197] [search_manager]: already searching
+[INFO] [1796940606.736160198] [search_manager]: SENSE/call: cycle 1: looking (exploring first: Marco from stop 4)
+[INFO] [1796940606.737672477] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940609.811353971] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940610.058978620] [search_manager]: MOVE: turn -> (0.00, 0.00): no evidence yet (peak 1.0x uniform): turning +60 deg on the spot (turn 1/5)
+[INFO] [1796940619.069149627] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796940619.928943005] [search_manager]: SENSE/call: cycle 2: looking (exploring first: Marco from stop 4)
+[INFO] [1796940619.938497429] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940622.936253682] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940623.135515237] [search_manager]: MOVE: turn -> (0.00, 0.01): no evidence yet (peak 1.0x uniform): turning +60 deg on the spot (turn 2/5)
+[INFO] [1796940632.430393985] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796940633.228782750] [search_manager]: SENSE/call: cycle 3: looking (exploring first: Marco from stop 4)
+[INFO] [1796940633.231759880] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940636.234693550] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940636.536128068] [search_manager]: MOVE: turn -> (0.00, 0.01): no evidence yet (peak 1.9x uniform): turning +60 deg on the spot (turn 3/5)
+[INFO] [1796940645.697984631] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796940646.533042484] [search_manager]: SENSE/call: cycle 4: calling Marco
+[INFO] [1796940647.446197928] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940651.016026879] [search_manager]: Polo heard (direction confidence 1.00)
+[INFO] [1796940652.535968854] [search_manager]: SENSE/update: Polo heard (confidence 1.00): updating the belief map
+[INFO] [1796940652.955016111] [search_manager]: MOVE: explore -> (-0.14, 1.51): belief spread out: heading +95 deg (31% of belief that way)
+[INFO] [1796940658.571629424] [search_manager]: navigation: OBSTACLE obstacle in the way, 1.4 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940660.864701347] [search_manager]: navigation: OBSTACLE obstacle in the way, 1.1 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940663.029587553] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940663.834341721] [search_manager]: SENSE/call: cycle 5: looking (Marco every 2 stops)
+[INFO] [1796940663.859623545] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940666.844362259] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940667.883317750] [search_manager]: MOVE: explore -> (-0.50, 2.74): belief spread out: heading +92 deg (21% of belief that way)
+[INFO] [1796940669.950332702] [search_manager]: navigation: OBSTACLE obstacle in the way, 1.4 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940677.732740509] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940678.531723904] [search_manager]: SENSE/call: cycle 6: calling Marco
+[INFO] [1796940679.452063580] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940684.447987091] [search_manager]: SENSE/call: no Polo heard: calling Marco again (2/2)
+[INFO] [1796940685.664206790] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940690.748735382] [search_manager]: SENSE/update: no Polo after 2 calls: carrying on with the camera
+[INFO] [1796940691.178036873] [search_manager]: MOVE: explore -> (-0.43, 3.94): belief spread out: heading +94 deg (11% of belief that way)
+[INFO] [1796940691.517450204] [search_manager]: navigation: DETOUR obstacle in the direct way: planned path 13.0 m vs 1.5 m straight
+[INFO] [1796940701.232278110] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940702.054149846] [search_manager]: SENSE/call: cycle 7: looking (Marco every 2 stops)
+[INFO] [1796940702.055483941] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940705.119848310] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940705.828128546] [search_manager]: MOVE: explore -> (-0.44, 3.92): belief spread out: heading +94 deg (8% of belief that way)
+[INFO] [1796940706.388048209] [search_manager]: navigation: DETOUR obstacle in the direct way: planned path 13.0 m vs 1.5 m straight
+[INFO] [1796940715.876263080] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940716.750134094] [search_manager]: SENSE/call: cycle 8: calling Marco
+[INFO] [1796940717.736115112] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940722.970014501] [search_manager]: SENSE/call: no Polo heard: calling Marco again (2/2)
+[INFO] [1796940724.334398423] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940729.463956583] [search_manager]: SENSE/update: no Polo after 2 calls: carrying on with the camera
+[INFO] [1796940729.671645254] [search_manager]: MOVE: explore -> (-0.46, 3.90): belief spread out: heading +94 deg (6% of belief that way)
+[INFO] [1796940729.893014180] [search_manager]: navigation: DETOUR obstacle in the direct way: planned path 13.0 m vs 1.5 m straight
+[INFO] [1796940739.700564350] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940740.536045393] [search_manager]: SENSE/call: cycle 9: looking (Marco every 2 stops)
+[INFO] [1796940740.548154904] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940743.629796294] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940743.985254203] [search_manager]: MOVE: explore -> (-0.45, 2.69): belief spread out: heading +86 deg (5% of belief that way)
+[INFO] [1796940745.398137038] [search_manager]: navigation: OBSTACLE obstacle in the way, 1.4 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940754.035315606] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940754.931230216] [search_manager]: SENSE/call: cycle 10: calling Marco
+[INFO] [1796940755.966406731] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940761.033741259] [search_manager]: SENSE/call: no Polo heard: calling Marco again (2/2)
+[INFO] [1796940761.929263443] [search_manager]: SENSE/listen: Marco called: listening for Polo
+[INFO] [1796940766.933782854] [search_manager]: SENSE/update: no Polo after 2 calls: carrying on with the camera
+[INFO] [1796940767.355106983] [search_manager]: MOVE: explore -> (0.30, 0.39): belief spread out: heading -43 deg (7% of belief that way)
+[INFO] [1796940769.585283309] [search_manager]: navigation: OBSTACLE obstacle in the way, 1.1 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940777.334236052] [search_manager]: SENSE/settle: 10 s of driving: stopping to sense
+[INFO] [1796940778.235695215] [search_manager]: SENSE/call: cycle 11: looking (Marco every 2 stops)
+[INFO] [1796940778.237141665] [search_manager]: SENSE/listen: camera on
+[INFO] [1796940781.350617792] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796940781.734194763] [search_manager]: MOVE: approach -> (3.64, -2.25): child likely at (4.4, -2.9), 39% of belief within 0.75 m
+[INFO] [1796940812.305630213] [search_manager]: navigation: OBSTACLE obstacle in the way, 0.0 m ahead on the path (Nav2 will stop / replan around it)
+[INFO] [1796940819.149259397] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796940820.054088377] [search_manager]: SENSE/call: cycle 12: calling Marco
+[INFO] [1796940820.436008602] [search_manager]: VERIFY/face: person 1.2 m in front of the camera (confidence 0.91): checking their face (up to 15 tries)
+[INFO] [1796940825.612978093] [search_manager]: face check 1/15: 1 face(s), closest distance 0.60: no match
+[INFO] [1796940826.544628177] [search_manager]: face check 2/15: 1 face(s), closest distance 0.67: no match
+[INFO] [1796940829.153937913] [search_manager]: face check 3/15: no face in view
+[INFO] [1796940832.268999872] [search_manager]: face check 4/15: 1 face(s), closest distance 0.28: MATCH
+[INFO] [1796940832.272471896] [search_manager]: FOUND: face matches the reference photo (distance 0.28, check 4): found you!

@@ -1,0 +1,22 @@
+[INFO] [1796944484.959451452] [search_manager]: Ready. Start the search with:  ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
+[INFO] [1796944554.891318963] [search_manager]: command: countdown
+[INFO] [1796944555.030208550] [search_manager]: COUNTDOWN: hiding time: counting for 10 s
+[INFO] [1796944555.308979344] [search_manager]: command: countdown
+[INFO] [1796944555.310046742] [search_manager]: the countdown is already running
+[INFO] [1796944555.454657337] [search_manager]: command: countdown
+[INFO] [1796944555.455850340] [search_manager]: the countdown is already running
+[INFO] [1796944558.757767767] [search_manager]: command: start
+[INFO] [1796944558.782171565] [search_manager]: SENSE/settle: countdown skipped by the operator: round started
+[INFO] [1796944558.825252298] [search_manager]: command: start
+[INFO] [1796944558.829240347] [search_manager]: already searching
+[INFO] [1796944559.004109160] [search_manager]: command: start
+[INFO] [1796944559.005236433] [search_manager]: already searching
+[INFO] [1796944559.641925601] [search_manager]: SENSE/call: cycle 1: looking (exploring first: Marco from stop 4)
+[INFO] [1796944559.646105529] [search_manager]: SENSE/listen: camera on
+[INFO] [1796944562.642237052] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796944562.947650736] [search_manager]: MOVE: turn -> (0.00, 0.00): no evidence yet (peak 1.0x uniform): turning +60 deg on the spot (turn 1/5)
+[INFO] [1796944566.286952559] [search_manager]: SENSE/settle: arrived at the goal
+[INFO] [1796944567.140961466] [search_manager]: SENSE/call: cycle 2: looking (exploring first: Marco from stop 4)
+[INFO] [1796944567.142225256] [search_manager]: SENSE/listen: camera on
+[INFO] [1796944570.148083496] [search_manager]: SENSE/update: looking done: updating the belief map
+[INFO] [1796944570.478349349] [search_manager]: MOVE: face -> (0.00, 0.02): the belief is +40 deg off the camera: turning to look there before driving

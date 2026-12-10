@@ -1,0 +1,48 @@
+[INFO] [1796941216.353378961] [audio_node]: Keyword spotting is on: listening for marco, polo on channel 1 (model vosk-model-small-en-us-0.15, confidence at least 0.6). Each message now goes out about 1.1 s after its sound started.
+[INFO] [1796941216.355274002] [audio_node]: A game word's direction is measured again from 5 ms before to 30 ms after its start, and scored from its error bar.
+[INFO] [1796941219.704167748] [audio_node]: Listening to device 0: reSpeaker XVF3800 4-Mic Array: USB Audio (hw:0,0). Publishing gcc_phat_robust on /marco/audio/sound_event. Stay quiet for a moment...
+[INFO] [1796941220.239701525] [audio_node]: Background -78 dBFS, so a sound must pass -68 dBFS. Listening.
+[INFO] [1796941222.634233187] [audio_node]: Sound at 1.12 s ignored: Marco was speaking.
+[INFO] [1796941225.315068484] [audio_node]: Sound at 3.62 s ignored: Marco was speaking.
+[INFO] [1796941227.526784631] [audio_node]: Sound at 5.55 s ignored: Marco was speaking.
+[INFO] [1796941228.313179229] [audio_node]: Sound at 6.62 s ignored: Marco was speaking.
+[INFO] [1796941231.569413347] [audio_node]: Sound at 9.46 s ignored: Marco was speaking.
+[INFO] [1796941244.856081432] [audio_node]: #1: +147.0 deg  (+-3.5)  confidence 0.37  level -76 dBFS  [drop mic 1]
+[INFO] [1796941247.931918642] [audio_node]: #2:  -99.0 deg  (+-12.0)  confidence 0.03  level -75 dBFS  [drop pair 2-3]
+[INFO] [1796941252.756148660] [audio_node]: Sound at 29.54 s ignored: Marco was speaking.
+[INFO] [1796941275.873197563] [audio_node]: Sound at 52.67 s ignored: Marco was speaking.
+[INFO] [1796941282.127230674] [audio_node]: Sound at 58.86 s ignored: Marco was speaking.
+[INFO] [1796941294.023599480] [audio_node]: #3: -128.1 deg  (+-180.0)  confidence 0.00  level -73 dBFS  [inconsistent]
+[INFO] [1796941296.755614530] [audio_node]: #4: +143.9 deg  (+-2.9)  confidence 0.79  level -74 dBFS
+[INFO] [1796941301.874899567] [audio_node]: #5:  -50.0 deg  (+-2.1)  confidence 0.87  level -75 dBFS
+[INFO] [1796941307.071094950] [audio_node]: #6: +147.9 deg  (+-7.3)  confidence 0.15  level -76 dBFS  [drop pair 1-3]
+[INFO] [1796941313.291839931] [audio_node]: #7: -122.6 deg  (+-6.0)  confidence 0.36  level -70 dBFS
+[INFO] [1796941314.455772707] [audio_node]: #8: +142.9 deg  (+-3.2)  confidence 0.70  level -74 dBFS
+[INFO] [1796941316.099491009] [audio_node]: #9: +177.5 deg  (+-10.4)  confidence 0.21  level -70 dBFS  [drop pair 0-1]
+[INFO] [1796941321.856567141] [audio_node]: #10: +136.3 deg  (+-2.2)  confidence 0.60  level -72 dBFS  [drop mic 3]
+[INFO] [1796941402.206513637] [audio_node]: Sound at 165.36 s ignored: Marco was speaking.
+[INFO] [1796941407.266870744] [audio_node]: Sound at 170.94 s ignored: Marco was speaking.
+[INFO] [1796941418.469735597] [audio_node]: #11:  +49.8 deg  (+-1.7)  confidence 0.91  level -71 dBFS
+[INFO] [1796941420.904017232] [audio_node]: #12: +144.5 deg  (+-1.6)  confidence 0.53  level -76 dBFS  [drop mic 1]
+[INFO] [1796941430.534344849] [audio_node]: #13:  +14.1 deg  (+-5.4)  confidence 0.96  level -67 dBFS  keyword POLO (1.00)  [voice window; first 2 ms said +10.5 deg, confidence 0.01]
+[INFO] [1796941437.470052470] [audio_node]: Sound at 199.53 s ignored: Marco was speaking.
+[INFO] [1796941439.420880902] [audio_node]: #14:  -30.6 deg  (+-2.6)  confidence 1.00  level -65 dBFS  keyword POLO (1.00)  [voice window; first 2 ms said -41.2 deg, confidence 0.02]
+[INFO] [1796941457.799248652] [audio_node]: Sound at 218.66 s ignored: Marco was speaking.
+[INFO] [1796941459.324371395] [audio_node]: Sound at 219.73 s ignored: Marco was speaking.
+[INFO] [1796941472.279101210] [audio_node]: #15: +152.7 deg  (+-15.5)  confidence 0.00  level -76 dBFS  [inconsistent]
+[INFO] [1796941477.166395516] [audio_node]: #16: -174.6 deg  (+-12.8)  confidence 0.00  level -73 dBFS  [inconsistent]
+[INFO] [1796941481.177811849] [audio_node]: #17: -172.6 deg  (+-12.5)  confidence 0.00  level -71 dBFS  [inconsistent]
+[INFO] [1796941486.757616087] [audio_node]: Sound at 246.06 s ignored: Marco was speaking.
+[INFO] [1796941489.676113378] [audio_node]: #18: +158.3 deg  (+-4.8)  confidence 0.54  level -72 dBFS
+[INFO] [1796941496.394512844] [audio_node]: #19: +157.0 deg  (+-2.9)  confidence 0.78  level -75 dBFS
+[INFO] [1796941500.074318776] [audio_node]: #20: -127.9 deg  (+-1.7)  confidence 0.58  level -71 dBFS  [drop mic 0]
+[INFO] [1796941502.079027675] [audio_node]: #21: -102.6 deg  (+-8.1)  confidence 0.09  level -72 dBFS
+[INFO] [1796941505.026603467] [audio_node]: #22: -129.5 deg  (+-2.9)  confidence 0.69  level -74 dBFS
+[INFO] [1796941507.522326595] [audio_node]: #23: -130.3 deg  (+-2.4)  confidence 0.58  level -73 dBFS  [drop mic 3]
+[INFO] [1796941511.386576765] [audio_node]: #24: +155.6 deg  (+-180.0)  confidence 0.00  level -75 dBFS  [inconsistent]
+[INFO] [1796941515.964879011] [audio_node]: #25: -136.2 deg  (+-180.0)  confidence 0.00  level -76 dBFS  [inconsistent]
+[INFO] [1796941518.429228776] [audio_node]: #26: -136.7 deg  (+-1.5)  confidence 0.60  level -71 dBFS  [drop mic 0]
+[INFO] [1796941525.271967731] [audio_node]: #27: -141.0 deg  (+-1.5)  confidence 0.92  level -72 dBFS
+[INFO] [1796941545.622133981] [audio_node]: #28: -109.9 deg  (+-10.7)  confidence 0.43  level -72 dBFS  [inconsistent]  keyword POLO (0.89)  [voice window; first 2 ms said -103.9 deg, confidence 0.00]
+[INFO] [1796941546.826795697] [audio_node]: #29: -133.0 deg  (+-15.9)  confidence 0.00  level -71 dBFS  [inconsistent]
+[WARN] [1796941551.070023167] [audio_node]: 356 audio overflow(s): some samples were lost.
