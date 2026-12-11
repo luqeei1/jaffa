@@ -43,7 +43,7 @@ belief_node:
     miss_max_range_m: 3.5
     # Radar (LD2450 via radar_publisher, /radar/targets). Only frames from a sensing stop count; one
     # update when the stop ends. It sees every person, child or not, so it counts less than the camera.
-    radar_enabled: true             # launch sets this from radar:= (default true)
+    radar_enabled: false            # rgbd_only: no radar evidence
     radar_topic: /radar/targets
     radar_min_range_m: 0.3
     radar_max_range_m: 5.0          # LD2450: 6 m on paper; targets past this are ignored
@@ -140,7 +140,7 @@ search_manager:
       move_period_s: 10.0           # stop and sense at least this often while driving (code default 5.0; 10 s on 3 Dec)
       approach_max_s: 40.0          # an approach (or face-check "closer" move) drives to its goal, at most this long
       settle_s: 0.8
-      call_marco: true
+      call_marco: false             # rgbd_only: use the existing look-only sensing stops
       marco_clip: marco
       found_clip: found_you
       speech_start_timeout_s: 1.5

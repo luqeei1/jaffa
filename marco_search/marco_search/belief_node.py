@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""belief_node: Sid's child belief map (sensor_fusion.BeliefMapFilter) as a ROS 2 node.
+"""RGBD-only branch: only /marco/person/detections supplies person evidence.
+
+Legacy sensor helpers below are inactive; there are no audio, radar or thermal subscriptions.
+
+belief_node: Sid's child belief map (sensor_fusion.BeliefMapFilter) as a ROS 2 node.
 
 In:
   /marco/audio/sound_event   marco_audio_msgs/SoundEvent   "Polo" bearings (audio_node)
@@ -77,7 +81,6 @@ from std_msgs.msg import Bool, Empty, Float32, String
 from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
-from marco_audio_msgs.msg import SoundEvent
 from marco_search_msgs.msg import BeliefGrid, PersonDetections
 
 from . import belief_core as core
@@ -125,7 +128,7 @@ class BeliefNode(Node):
         self.miss_p_detect = p("miss_p_detect", 0.5)
         self.miss_min_range = p("miss_min_range_m", 0.5)
         self.miss_max_range = p("miss_max_range_m", 3.5)
-        self.radar_enabled = p("radar_enabled", True)
+        self.radar_enabled = p("radar_enabled", False)
         self.radar_topic = p("radar_topic", "/radar/targets")
         self.radar_frame = p("radar_frame", "radar_link")   # used if a message has no frame_id
         self.radar_min_range = p("radar_min_range_m", 0.3)
@@ -185,12 +188,10 @@ class BeliefNode(Node):
         self.summary_pub = self.create_publisher(String, "/marco/belief/summary", LATCHED)
         self.ratio_pub = self.create_publisher(Float32, "/marco/belief/peak_ratio", 10)
         self.entropy_pub = self.create_publisher(Float32, "/marco/belief/entropy", 10)
-        self.create_subscription(SoundEvent, "/marco/audio/sound_event", self.on_sound, 20)
+        # rgbd_only: no non-camera subscriptions, even if other sensor nodes are running.
         self.create_subscription(PersonDetections, "/marco/person/detections", self.on_frame, 10)
-        if self.radar_enabled:
-            self.create_subscription(PoseArray, self.radar_topic, self.on_radar, 20)
-        if self.thermal_enabled:
-            self.create_subscription(PersonDetections, self.thermal_topic, self.on_thermal, 10)
+        if self.radar_enabled or self.thermal_enabled:
+            raise ValueError("rgbd_only does not accept radar or thermal evidence")
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
         self.create_subscription(Empty, "/marco/belief/reset", self.on_reset, 10)
         self.create_subscription(PointStamped, "/marco/belief/not_here", self.on_not_here, 10)

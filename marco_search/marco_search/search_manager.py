@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""search_manager: the game / search loop (state_machine.py) and the search planner (planner.py).
+"""RGBD-only branch: person search uses camera evidence and look-only sensing stops.
+Voice output, face verification and navigation are preserved; Polo events are not subscribed.
+
+search_manager: the game / search loop (state_machine.py) and the search planner (planner.py).
 
 Every cycle: stop, call "Marco", look and listen, let the belief map update, pick a goal from the
 belief map, drive towards it for at most move_period_s (10 s in search_demo.yaml), repeat, until the camera sees a
@@ -45,7 +48,7 @@ import numpy as np
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, PointStamped, PoseArray, PoseStamped
+from geometry_msgs.msg import Point, PointStamped, PoseStamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from rclpy.time import Time
@@ -53,7 +56,6 @@ from std_msgs.msg import Bool, Empty, String
 from tf2_ros import Buffer, TransformException, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
-from marco_audio_msgs.msg import SoundEvent
 from marco_search_msgs.msg import BeliefGrid, PersonDetections
 
 from .planner import Costmap, PlannerConfig, choose_goal
@@ -78,9 +80,12 @@ class SearchManager(Node):
         self.autostart = p("autostart", False)
         self.thermal_expected = p("thermal_expected", False)   # launch: thermal_node was started
         self.radar_expected = p("radar_expected", False)       # launch: radar:=true
+        if self.radar_expected or self.thermal_expected:
+            raise ValueError("rgbd_only does not use radar or thermal search inputs")
         self.use_costmap = p("use_costmap", True)
         self.accept_unclassified = p("accept_unclassified", False)   # any_sound:=true: any sound = Polo
         self.search_cfg = declare_dataclass(self, "search", SearchConfig)
+        self.search_cfg.call_marco = False   # use the existing look-only search path on this branch
         self.planner_cfg = declare_dataclass(self, "planner", PlannerConfig)
         self.machine = SearchMachine(self.search_cfg, self.plan)
 
@@ -116,16 +121,12 @@ class SearchManager(Node):
         self.create_subscription(Bool, "/marco/speech/active", self.on_speech, 10)
         self.create_subscription(BeliefGrid, "/marco/belief/probability", self.on_belief, LATCHED)
         self.create_subscription(PersonDetections, "/marco/person/detections", self.on_person, 10)
-        self.create_subscription(SoundEvent, "/marco/audio/sound_event", self.on_sound, 20)
         self.create_subscription(String, "/goto/status", self.on_goto, 20)
         self.create_subscription(String, "/marco/belief/summary", self.on_summary, LATCHED)
         self.create_subscription(String, "/cmd_vel_mux/active", self.on_mux, LATCHED)
         self.create_subscription(String, "/marco/face/result", self.on_face, 10)
         if self.use_costmap:
             self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_costmap, 1)
-        if self.radar_expected:            # only to tell a silent radar from a running one (9 Dec)
-            self.create_subscription(PoseArray, "/radar/targets",
-                                     lambda _m: self.last_seen.__setitem__("radar", self.now()), 10)
 
         self.set_sensing(False)
         self.set_face(False)
@@ -420,11 +421,10 @@ class SearchManager(Node):
         health("Nav2 global costmap", age is not None, f"received {age} s ago",
                "no /global_costmap/costmap: is nav.launch.py running?", WARN)
         health("speech_node", h["speech_node"], "running", "not running: Marco cannot speak", WARN)
-        health("audio_node", h["audio_node"], "running", "not running: no Polo bearings", WARN)
         cam = h["camera_frame_age_s"]
         health("person_node", h["person_node"], "running" + ("" if cam is None else f", last frame {cam} s ago"),
                "not running: no camera evidence and no 'found'", WARN)
-        if self.radar_expected or h["radar_publisher"]:
+        if self.radar_expected:
             radar_age = h["radar_frame_age_s"]
             if not h["radar_publisher"]:
                 health("radar_publisher", False, "", "not running: no radar evidence (is the LD2450 plugged in?)",
@@ -438,7 +438,7 @@ class SearchManager(Node):
             health("face_node", h["face_node"], "running",
                    "not running: a close person is found WITHOUT a face check" if self.search_cfg.face_unavailable_found
                    else "not running: nobody can be found", ERROR)
-        if self.thermal_expected or h["thermal_node"]:
+        if self.thermal_expected:
             health("thermal_node", h["thermal_node"], "running",
                    "not running: no thermal evidence (is the OAK Thermal on enx00e04c681191?)", WARN)
         health("cmd_vel_mux", h["cmd_vel_mux_seen"], "seen", "no /cmd_vel_mux/active: is robot.launch.py up?", WARN)

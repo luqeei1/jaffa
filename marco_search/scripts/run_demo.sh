@@ -43,10 +43,9 @@ LIDAR_ROLL=${LIDAR_ROLL:-0.0297} LIDAR_PITCH=${LIDAR_PITCH:--0.0353}   # radians
 CAM_X=${CAM_X:-0.075} CAM_Y=${CAM_Y:-0.0} CAM_Z=${CAM_Z:-0.94}
 CAM_YAW_DEG=${CAM_YAW_DEG:-0} CAM_PITCH_DEG=${CAM_PITCH_DEG:-0}
 MIC_X=${MIC_X:-0.0} MIC_Y=${MIC_Y:-0.0} MIC_Z=${MIC_Z:-1.02} MIC_YAW_DEG=${MIC_YAW_DEG:-180}   # mic board turned 180° (3 Dec)
-# LD2450 radar on USB (FTDI cable), into the belief map. RADAR=0 = run without it.
-RADAR=${RADAR:-1}
-# OAK Thermal (USB Ethernet) people into the belief map. THERMAL=0 = run without it.
-THERMAL=${THERMAL:-1}
+# rgbd_only: search evidence comes only from the RealSense. Navigation sensors stay unchanged.
+RADAR=0
+THERMAL=0
 # Face check before "found you" (face_node, reference photo from the phone app). FACE=0 = found on
 # any close person, as before.
 FACE=${FACE:-1}
@@ -390,7 +389,7 @@ except Exception:
     print("      search_manager not answering yet"); sys.exit(1)
 h = s.get("health", {})
 need = ["tf_map_to_base", "goto_point_listening", "cmd_vel_mux_seen", "belief_node",
-        "person_node", "audio_node", "speech_node"]
+        "person_node", "speech_node"]
 if os.environ.get("RADAR") == "1":
     need.append("radar_publisher")              # in sim, sim_world publishes the radar
 if os.environ.get("FACE") == "1":
@@ -566,7 +565,7 @@ log '$RUNS/latest' --since $(date +%s); exec bash"
         WATCH_WINDOW=nav wait_for "$NAV_TIMEOUT" "Nav2 active" nav2_active || READY=0
     fi
     if [[ $READY -eq 1 ]]; then
-        bold "3/3  Search demo (window 3): audio, camera, belief map, search loop, goto_point, Foxglove"
+        bold "3/3  Search demo (window 3): RGBD, voice, belief map, search loop, goto_point, Foxglove"
         window search "taskset -c $OTHER_CPUS nice -n $SEARCH_NICE ros2 launch marco_search search_demo.launch.py $LAUNCH_ARGS"
         SEARCH_STARTED=1
         start_state_reader

@@ -1,3 +1,28 @@
+# RGBD-only person search
+
+On the `rgbd_only` branch, person detection and search use only the RealSense RGB and aligned
+depth. Microphone bearings, LD2450 radar and OAK Thermal evidence are disabled, including
+subscriptions to separately running sensor nodes. Search stops use the existing look-only
+path (`look_s: 3.0`), then update the belief, plan and drive as before. RGB face verification,
+the phone-photo countdown, spoken prompts and found announcements remain enabled.
+
+LiDAR, wheel/IMU odometry, SLAM, Nav2 and collision monitoring are unchanged.
+
+Run the same command on the Jetson after rebuilding and sourcing the workspaces:
+
+```bash
+marco_search/scripts/run_demo.sh
+```
+
+For a dry run: `marco_search/scripts/run_demo.sh --sim`.
+Direct launch: `ros2 launch marco_search search_demo.launch.py` (with SLAM and Nav2 running).
+The launch rejects `audio:=true`, `radar:=true`, `thermal:=true`, `any_sound:=true` and
+`camera:=false`. Voice output starts `speech_node` alone; microphone capture is not started.
+`RADAR` and `THERMAL` environment overrides do not enable those inputs on this branch.
+
+The reference below describes the original multisensor implementation. Its non-RGBD input
+options and Marco/Polo fallback are inactive on this branch.
+
 # marco_search: the integration demo loop
 
 This package joins the sensor stack to the navigation stack. Marco stops at least every 10 s, calls
