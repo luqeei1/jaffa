@@ -6,7 +6,7 @@
                             recoveries. Covers every goal source (Foxglove, RViz, scripts, a mission node),
                             including each waypoint of follow_waypoints.
   <run_dir>/trajectory.csv  at `rate` Hz: SLAM pose (TF map -> base_link), RKO-LIO odometry
-                            (/rko_lio/odom) and wheel odometry (/odom). Empty cells = not available yet.
+                            (/rko_lio/odom), wheel odometry (/odom) and odom_fusion.py (/odometry/fused). Empty cells = not available yet.
 
 Both files are flushed every second, so they survive a crash or an unclean shutdown (unlike the
 RKO-LIO results, which are only written on a clean Ctrl-C).
@@ -43,7 +43,8 @@ GOAL_FIELDS = ['goal_id', 'accepted_unix', 'accepted_local', 'goal_x', 'goal_y',
                'start_x', 'start_y', 'status', 'duration_s', 'end_x', 'end_y', 'end_error_m',
                'travelled_m', 'recoveries']
 TRAJ_FIELDS = ['unix', 'map_x', 'map_y', 'map_yaw', 'lio_x', 'lio_y', 'lio_yaw', 'lio_v', 'lio_w',
-               'wheel_x', 'wheel_y', 'wheel_yaw', 'wheel_v', 'wheel_w']
+               'wheel_x', 'wheel_y', 'wheel_yaw', 'wheel_v', 'wheel_w',
+               'fused_x', 'fused_y', 'fused_yaw', 'fused_v', 'fused_w']   # odom_fusion.py (8 Dec), appended
 
 
 def yaw_of(q):
@@ -88,6 +89,7 @@ class RunLogger(Node):
         self.goal_poses = []     # [(unix, x, y, yaw)] from /goal_pose
         self.lio = None
         self.wheel = None
+        self.fused = None
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -100,6 +102,7 @@ class RunLogger(Node):
                                  QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE))
         self.create_subscription(Odometry, 'rko_lio/odom', lambda m: setattr(self, 'lio', m), 10)
         self.create_subscription(Odometry, 'odom', lambda m: setattr(self, 'wheel', m), 10)
+        self.create_subscription(Odometry, 'odometry/fused', lambda m: setattr(self, 'fused', m), 10)
 
         self.create_timer(1.0 / rate, self.log_trajectory)
         self.create_timer(1.0, self.flush)
@@ -189,7 +192,7 @@ class RunLogger(Node):
             row += [fmt(tr.translation.x), fmt(tr.translation.y), fmt(yaw_of(tr.rotation))]
         except Exception:  # no SLAM (odometry-only run) or not started yet
             row += ['', '', '']
-        for odom in (self.lio, self.wheel):
+        for odom in (self.lio, self.wheel, self.fused):
             if odom is None:
                 row += [''] * 5
                 continue

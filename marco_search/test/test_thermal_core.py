@@ -99,9 +99,10 @@ def test_no_depth_gives_a_bearing_towards_the_person(geo):
     point = np.array([0.5, 0.0, 3.0])
     det = tc.thermal_detection(thermal_box_around(geo, point), 0.7, geo, zmap=None)
     assert det.type == BEARING and det.position is None and det.covariance is None
-    # direction from the thermal lens; the lens sits ~15 cm from the colour lens
+    # direction from the thermal lens; the lens sits ~28 cm from the colour lens (10 Dec mount:
+    # 25 cm down, 12 cm left, 2 cm back), up to ~5.3 deg at 3 m (was ~15 cm and < 5 deg)
     angle = math.acos(np.clip(det.bearing @ (point / np.linalg.norm(point)), -1, 1))
-    assert angle < math.radians(5)
+    assert angle < math.radians(6)
 
 
 def test_box_on_invalid_depth_gives_a_bearing(geo):

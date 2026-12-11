@@ -7,7 +7,8 @@ robot with its motors off. Never start it next to the real robot stack: it publi
 
 Plays:
   the robot     a point that turns and drives at `speed` towards each goal: TF map -> odom -> base_link
-  goto_point    /goto/goal + /goto/cancel in, /goto/status JSON out (SENT, ARRIVED, CANCELED)
+  goto_point    /goto/goal, /goto/pose (with a heading: turns on the spot when already there) +
+                /goto/cancel in, /goto/status JSON out (SENT, ARRIVED, CANCELED)
   Nav2          /global_costmap/costmap and /map: a rectangular room with walls
   speech_node   /marco/speech/say in, /marco/speech/active out (each clip lasts clip_s)
   the child     after each "marco" clip, answers "Polo" from (child_x, child_y): a SoundEvent
@@ -24,7 +25,7 @@ import random
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Pose, PoseArray, PointStamped, TransformStamped
+from geometry_msgs.msg import Pose, PoseArray, PointStamped, PoseStamped, TransformStamped
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from std_msgs.msg import Bool, Empty, String
@@ -32,7 +33,7 @@ from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from marco_audio_msgs.msg import SoundEvent
 
-from .ros_util import LATCHED, quat_from_yaw
+from .ros_util import LATCHED, quat_from_yaw, yaw_of
 
 
 def wrap(a):
@@ -64,6 +65,7 @@ class SimWorld(Node):
         self.radar_p_detect = p("radar_p_detect", 0.8)
 
         self.goal = None
+        self.goal_yaw = None              # heading to end at (/goto/pose), None = any
         self.speaking_until = None
         self.pending_polo = []           # [(publish_at, stamp_ns, azimuth)]
         self.tf = TransformBroadcaster(self)
@@ -75,6 +77,7 @@ class SimWorld(Node):
         self.map_pub = self.create_publisher(OccupancyGrid, "/map", LATCHED)
         self.costmap_pub = self.create_publisher(OccupancyGrid, "/global_costmap/costmap", LATCHED)
         self.create_subscription(PointStamped, "/goto/goal", self.on_goal, 10)
+        self.create_subscription(PoseStamped, "/goto/pose", self.on_pose_goal, 10)
         self.create_subscription(Empty, "/goto/cancel", self.on_cancel, 10)
         self.create_subscription(String, "/marco/speech/say", self.on_say, 10)
 
@@ -141,8 +144,16 @@ class SimWorld(Node):
         if msg.header.frame_id not in ("map", ""):
             self.get_logger().warning(f"sim only takes map-frame goals, not '{msg.header.frame_id}'")
             return
-        self.goal = (msg.point.x, msg.point.y)
+        self.goal, self.goal_yaw = (msg.point.x, msg.point.y), None
         self.status("SENT", f"driving to ({msg.point.x:.2f}, {msg.point.y:.2f})")
+
+    def on_pose_goal(self, msg):
+        if msg.header.frame_id not in ("map", ""):
+            self.get_logger().warning(f"sim only takes map-frame goals, not '{msg.header.frame_id}'")
+            return
+        self.goal = (msg.pose.position.x, msg.pose.position.y)
+        self.goal_yaw = yaw_of(msg.pose.orientation)
+        self.status("SENT", f"driving to ({self.goal[0]:.2f}, {self.goal[1]:.2f})")
 
     def on_cancel(self, _msg):
         if self.goal is not None:
@@ -154,9 +165,14 @@ class SimWorld(Node):
         if self.goal is not None:
             dx, dy = self.goal[0] - self.x, self.goal[1] - self.y
             distance = math.hypot(dx, dy)
-            if distance < 0.15:
+            yaw_error = 0.0 if self.goal_yaw is None else wrap(self.goal_yaw - self.yaw)
+            if distance < 0.15 and abs(yaw_error) > 0.1:         # there: turn to the asked heading
+                self.set_mux("nav")
+                turn = max(-self.turn_rate, min(self.turn_rate, 2.0 * yaw_error))
+                self.yaw = wrap(self.yaw + turn * self.dt)
+            elif distance < 0.15:
                 self.status("ARRIVED", f"at the target ({distance:.2f} m from it)")
-                self.goal = None
+                self.goal = self.goal_yaw = None
                 self.set_mux("idle")
             else:
                 self.set_mux("nav")

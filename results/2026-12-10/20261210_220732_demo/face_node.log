@@ -1,0 +1,12 @@
+[INFO] [1796940587.077250383] [face_node]: Reference photo loaded: /home/jaffa/jaffa/marco_face_detection/reference.jpg (1 face(s), using the biggest)
+[INFO] [1796940587.078353623] [face_node]: DeepFace SFace ready in 24.0 s; reference /home/jaffa/jaffa/marco_face_detection/reference.jpg (OK); match = distance <= 0.5
+[INFO] [1796940820.463200679] [face_node]: Face check ON
+[INFO] [1796940822.885111462] [face_node]: check 1: 1 face(s), closest 0.825 -> no match (1502 ms)
+[INFO] [1796940824.368636486] [face_node]: check 2: no face (1376 ms)
+[INFO] [1796940825.584166888] [face_node]: check 3: 1 face(s), closest 0.600 -> no match (1167 ms)
+[WARN] [1796940825.645312044] [face_node]: Face check on, but no fresh frames on /marco/person/color (is person_node running, and new enough to send them?)
+[INFO] [1796940826.537564764] [face_node]: check 4: 1 face(s), closest 0.668 -> no match (798 ms)
+[INFO] [1796940829.027525254] [face_node]: check 5: no face (2042 ms)
+[WARN] [1796940830.632692956] [face_node]: Face check on, but no fresh frames on /marco/person/color (is person_node running, and new enough to send them?)
+[INFO] [1796940832.230121952] [face_node]: check 6: 1 face(s), closest 0.275 -> MATCH (1338 ms)
+[INFO] [1796940832.324347673] [face_node]: Face check off after 6 check(s)

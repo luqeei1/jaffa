@@ -1,7 +1,7 @@
 # marco_search: the integration demo loop
 
 This package joins the sensor stack to the navigation stack. Marco stops at least every 10 s, calls
-"Marco", looks with the RGB-D camera, watches with the LD2450 radar and listens for "Polo". He then updates the belief map of
+"Marco", looks with the RGB-D camera and the OAK Thermal camera and listens for "Polo". He then updates the belief map of
 where the child is, picks the next point to drive to and sends it to Nav2. He stops when the camera
 sees a person close in front of him and says "found you".
 
@@ -17,9 +17,9 @@ flowchart LR
     cam(["RealSense"]) --> person["person_node<br/>YOLO + depth"]
     audio -->|"/marco/audio/sound_event<br/>Polo bearing"| belief["belief_node<br/>Sid's BeliefMapFilter"]
     person -->|"/marco/person/detections"| belief
-    radar(["LD2450 radar<br/>(USB)"]) --> rpub["radar_publisher"]
-    rpub -->|"/radar/targets"| belief
-    therm(["OAK Thermal<br/>(USB Ethernet)"]) --> tnode["thermal_node<br/>(thermal:=true)"]
+    radar(["LD2450 radar<br/>(USB, radar:=true)"]) -.-> rpub["radar_publisher"]
+    rpub -.->|"/radar/targets"| belief
+    therm(["OAK Thermal<br/>(USB Ethernet)"]) --> tnode["thermal_node"]
     person -.->|"/marco/person/depth"| tnode
     tnode -->|"/marco/thermal/detections"| belief
     slam["SLAM: RTAB-Map + RKO-LIO<br/>TF map → base_link"] -.->|TF at each<br/>measurement's time| belief
@@ -37,35 +37,87 @@ flowchart LR
 |---|---|---|
 | `SENSE/settle` | The goal is cancelled and the robot comes to rest | 0.8 s |
 | `SENSE/call` | The camera detector switches on and Marco says "Marco" | the 0.7 s clip |
-| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 3 calls per stop, then carry on | 3.7 + 1.3 s per call |
-| `SENSE/update` | The camera switches off and the belief map applies this stop's evidence | under 2 s |
-| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass | at most 10 s |
+| `SENSE/listen` | The child has time to answer, plus the keyword spotter's delay. No Polo, or one with direction confidence under 0.5: call "Marco" again, at most 2 calls per stop, then carry on. **Explore first:** stops 1-3 of a round only look (camera + thermal, 3 s, no "Marco"); from stop 4 every 2nd stop calls | 3.7 + 1.3 s per call, 3 s at a look-only stop |
+| `SENSE/update` | The camera switches off and the belief map applies this stop's evidence (radar, thermal, then camera). The planner waits for the last of them (`sense_closed`), so it always sees the camera's update | under 2 s |
+| `MOVE` | The planner's goal goes to Nav2, and the robot drives until it arrives or 10 s pass. An `approach` (and a face check's `closer` move) is not cut off at 10 s: it drives to its goal and stops once (at most 40 s, `search.approach_max_s`) | at most 10 s |
 
-The cycle then repeats. A person close in front of the camera gives `FOUND`, in any phase. An
-e-stop gives `PAUSED`.
+The cycle then repeats. A person close in front of the camera gives `VERIFY/face` (the face check
+below), and a matching face gives `FOUND`. An e-stop gives `PAUSED`.
+
+## Face check before "found you"
+
+With `face:=true` (the default), a close person is not found straight away. The robot stays still,
+says "I found someone! Look at me so I can see your face." (`search.face_prompt_clip`) and
+`face_node` compares their face with the reference photo. While Marco is speaking only a match
+counts; after 6 checks in a row with no face he says "Look at me, please!" (`face_reprompt_clip`). The phone app uploads that photo to
+`marco_face_detection/api.py`, which saves it as `marco_face_detection/reference.jpg`.
+
+| Result | What happens |
+|---|---|
+| A check matches (face distance ≤ 0.50) | `FOUND`, Marco says "found you" |
+| 15 checks and no face was ever in view (they may be turned away, or too far for the detector) | The robot drives to 1 m from them, facing them (`search.face_closer_m`), and checks again, once. 9 Dec: a person 1.5 m away was rejected without a face ever being seen; at 1.2 m a face was found in about 9 s |
+| 15 checks without a match (a face that does not match, or still no face after moving closer) | Not the child. Back to `SENSE/settle`. That person is not checked again for 60 s (within 1 m of where they stood), and the belief map is told "not here": its belief there drops to 5 % and camera, radar and thermal people there are left out for those 60 s |
+| `face_node` does not answer within 8 s | `FOUND` anyway, logged as "WITHOUT a face check" (`search.face_unavailable_found`) |
+
+`face_node` runs on `marco_face_detection/face_env`'s Python (it has DeepFace). It uses
+`person_node`'s colour frames (`/marco/person/color`), so the RealSense is not opened twice. Each
+check takes about 0.2 s on the Orin and runs at most twice a second (`face_node.rate_hz`), so 15
+checks take at least 7.5 s. The reference photo is read again whenever the file changes: upload a
+new one between rounds, no restart needed. The method is `face_detection.py`'s (SFace embeddings,
+OpenCV face detector, cosine distance). The reference's embedding is worked out once instead of on
+every check.
+
+`scripts/run_demo.sh` starts the photo upload server itself (tmux window 5, port 8000). The phone must
+be on the same Wi-Fi as the Jetson, at the address built into the APK (`API_URL` in
+`marco_expo/face_detection/marco/App.tsx`); the script warns if the Jetson's address differs. When a
+new photo arrives and no round is running, it sends `countdown`: `search_manager` goes to `COUNTDOWN`
+and Marco counts out loud ("Ten ... One, ready or not, here I come!", `marco_audio/clips/countdown.wav`),
+then the round starts. `HIDE_S` (10) sets the length (`countdown_s:=` on the launch line): `x` cancels
+the countdown, `s` starts at once. `PHOTO_START=0` = only `s` starts a
+round; `PHOTO=0` = no upload server. A photo in which OpenCV finds no face is refused (the phone
+shows "Upload failed"), so it never starts a round. Without `run_demo.sh`, start the server by hand:
+
+```bash
+cd $REPO/marco_face_detection && face_env/bin/python -m uvicorn api:app --host 0.0.0.0 --port 8000
+```
+
+(`face_env/bin/uvicorn` itself fails: the venv was made in `~/marco_face_detection` and moved, so its
+scripts point at a python that is gone. `face_env/bin/python -m ...` works.)
+
+`face:=false` (`FACE=0 run_demo.sh`) finds any close person, as before. In Foxglove: the
+Diagnostics row "marco_search: face check" and the image topic `/marco/face/image/compressed`
+(faces boxed with their distance, green = match). `ros2 topic echo /marco/face/result` shows every check.
 
 Evidence is applied once per stop, so the same measurement is never multiplied in twice:
 
 - **Polo bearing.** It is applied when it arrives, if the sound started while the robot was sensing.
   The microphone pose comes from TF at the sound's own timestamp.
-- **Camera.** When the stop ends, the frame with the most confident people is applied as one update.
+- **Camera.** When the stop ends, people that stay within 0.5 m of each other across its frames count
+  as one person; each person seen in at least 15 % of the frames (or, if none is, the one seen most)
+  is applied as one update, at the median of their positions (8 Dec: it used to be the single most
+  confident frame, and one stray frame could put a person in the wrong place).
   If nobody was seen, the belief inside the camera's view is halved ("nobody here"). Without that
   step the map would keep pointing at a spot that has already been checked.
-- **Radar (LD2450).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
+- **Radar (LD2450, on by default: `radar:=false` / `RADAR=0 run_demo.sh` to leave it out).** Its frames (10 Hz) are kept only while the robot senses. When the stop ends,
   targets that stay within 0.5 m of each other across frames count as one person, and a person
   seen in at least 30 % of the frames is applied as one update (a Gaussian, 0.3 m wide). The radar
   sees every person, child or adult, so one radar person counts about 5x, less than a camera
-  sighting (about 20x). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
+  sighting (about 50x, `camera_floor` 0.02 since 9 Dec; 20x before, when one Polo wedge could
+  outweigh the camera seeing the child). If the radar saw nobody, the belief inside its view (±60°, 0.3 to 5 m)
   keeps 70 %: a child keeping still may not show up. The radar never ends the search: `FOUND`
   is still the camera's.
-- **Thermal (OAK Thermal, with `thermal:=true`).** Handled like the camera: when the stop ends, the
+- **Thermal (OAK Thermal, on by default; `thermal:=false` / `THERMAL=0 run_demo.sh` without it).** Handled like the camera: when the stop ends, the
   thermal frame with the most confident placed people is applied as one update, with a floor of 0.2
   (one thermal person counts about 5x). It counts less than the RealSense because both often see
   the same person, and the two are not independent. When the RealSense saw two people and only one
   is warm, the thermal update moves the belief to the warm one. If nothing warm was seen, the
   belief inside the thermal view (0.5 to 3.5 m) keeps 70 %. A box without RealSense depth (a
-  person beyond the depth range) only has a direction: it makes no update, neither a person nor a
-  miss. Thermal never ends the search either.
+  person beyond the depth range) only has a direction: if no box had depth during the stop, the
+  direction seen in at least 20 % of the frames is applied as a wedge (0.5 to 8 m, counts about 3x,
+  `thermal_bearing_*`). Thermal never ends the search either.
+- **Polo agreement.** A Polo bearing that no earlier Polo of the round agrees with (the two wedges
+  do not cross within 30°) is applied 1.5x wider (`polo_lone_std_scale`). 9 Dec: the first bearing
+  said +48°, the second −40°, and the child was at −40°. A second, agreeing bearing counts in full.
 
 The planner reads the whole belief map, not just its peak:
 
@@ -74,7 +126,8 @@ The planner reads the whole belief map, not just its peak:
 | `explore` | The belief is spread out, for example after one bearing | 1.5 m towards the direction holding the most belief. The next bearing, from a new spot, crosses the first one |
 | `approach` | At least 25 % of the belief lies within 0.75 m of the peak | 1.0 m short of the peak, facing it |
 | `look` | Near the peak but not facing it | A short step that turns the camera onto it |
-| `scan` | No evidence yet, or at the peak with nobody seen | Turn 60° and creep 0.5 m |
+| `turn` | No evidence yet, or at the peak with nobody seen | Turn 60° on the spot (a goal with a heading on `/goto/pose`). At most 5 turns a round (the first view + 5 turns = all round), then `explore` towards the belief not yet looked at |
+| `scan` | The same, with `planner.scan_turn_in_place: false` | Turn 60° and creep 0.5 m. 9 Dec: Nav2 counts a goal reached within 0.27 m, so this drove a 0.5 m hexagon back to the start (13 stops in the 21:34 run) |
 
 Every goal is moved to the nearest cell that the Nav2 global costmap says the robot can stand in.
 
@@ -87,6 +140,10 @@ Every goal is moved to the nearest cell that the Nav2 global costmap says the ro
    (`lidar_upside_down:=true`), height and tilt fitted to the floor (see `run_demo.sh`). The microphone board faces backwards (`mic_yaw_deg` 180). Check
    it: clap 2 m in front of the robot, read `azimuth` on `/marco/audio/sound_event`; it should be
    about 0. If not, add minus that angle to `mic_yaw_deg`. A wrong yaw sends the robot the wrong way.
+   For a proper check at 8 angles: `python3 marco_search/scripts/mic_direction_test.py` with the demo
+   up (search not started). Stand 2 m away at each angle it asks for and clap or say "Polo"; it prints
+   the constant offset, what is left after removing it, whether left and right are swapped, and the
+   `MIC_YAW_DEG` to use. Results in `marco_audio/recordings/mic_test_*/`.
 2. **Vosk.** For "Polo" to be recognised, Vosk and its model must be installed (marco_audio run
    sheet, section 10). Without it, launch with `any_sound:=true`, so that any sound with a
    direction counts as Polo.
@@ -148,7 +205,8 @@ ros2 topic pub --once /marco/search/command std_msgs/msg/String "{data: start}"
 | Command on `/marco/search/command` | Effect |
 |---|---|
 | `start` | Starts a new round, which resets the belief map. From `PAUSED` it resumes instead |
-| `stop` | Cancels the goal and goes to `IDLE` |
+| `countdown` | Marco counts down out loud (`COUNTDOWN`, 10 s), then starts a new round. `run_demo.sh` sends it when the phone uploads a photo |
+| `stop` | Cancels the goal and goes to `IDLE` (also cancels a countdown) |
 | `pause` | Cancels the goal and waits for `start` |
 | `reset` | Clears the belief map only |
 
@@ -243,7 +301,7 @@ and power-cycle it.
 Checks that a sensor's people reach the belief map, with the robot standing still and no search
 loop. You open and close sensing stops by hand.
 
-1. Start the sensors and the belief map (radar is on by default; `radar:=false` without it):
+1. Start the sensors and the belief map (thermal is on by default, radar is off; `radar:=true` with it):
 
    ```bash
    ros2 launch marco_search search_demo.launch.py thermal:=true audio:=false goto:=false
@@ -287,7 +345,9 @@ loop. You open and close sensing stops by hand.
    the peak a red cylinder. One thermal or radar sighting is only ~5x uniform: make a few stops.
 
 **No `/radar/targets` messages** (the topic exists, `ros2 topic hz` shows nothing): radar_publisher
-publishes only fresh frames and logs nothing while none arrive, so a silent radar looks like this.
+publishes only fresh frames, so a silent radar looks like this. Since 9 Dec it warns every 10 s
+("no frames from the LD2450 for N s"), the Diagnostics row "health/radar_publisher" says "running but
+no frames", and `/radar/targets` is in the bag (all five demo runs on 9 Dec had no radar at all).
 Usually the LD2450 is not powered: it needs its own 5 V supply, with that supply's GND joined to the
 USB-UART adapter's GND and the sensor's TX on the adapter's RX. Stop radar_publisher (it holds the
 port) and check the sensor alone, or watch it live in a browser (forward port 8050), from the repo root:
@@ -302,7 +362,7 @@ python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-V
 | Topic | Type | From | Meaning |
 |---|---|---|---|
 | `/marco/search/command` | String | operator | start, stop, pause, reset |
-| `/marco/search/phase` | String, latched | search_manager | IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update, MOVE, FOUND, PAUSED |
+| `/marco/search/phase` | String, latched | search_manager | IDLE, SENSE/settle, SENSE/call, SENSE/listen, SENSE/update, MOVE, VERIFY/face, FOUND, PAUSED |
 | `/marco/search/state` | String JSON, latched | search_manager | phase, reason, cycle, goal, last plan, health |
 | `/marco/search/events` | String | search_manager | decision log |
 | `/marco/search/sensing` | Bool, latched | search_manager | true while stopped to sense |
@@ -316,6 +376,11 @@ python3 radar/test_ld2450_jetson.py --port /dev/serial/by-id/usb-FTDI_TTL232RG-V
 | `/marco/belief/summary` | String JSON | belief_node | numbers and what the last update used |
 | `/marco/belief/markers` | MarkerArray | belief_node | bearing, people, camera view, peak |
 | `/marco/belief/reset` | Empty | anyone | uniform belief |
+| `/marco/belief/not_here` | PointStamped | search_manager | the person here failed the face check |
+| `/marco/face/active` | Bool, latched | search_manager | true while a face check runs |
+| `/marco/face/result` | String JSON | face_node | one per check: faces, match, distance, threshold |
+| `/marco/face/image/compressed` | CompressedImage | face_node | the checked frame with faces and distances |
+| `/marco/person/color` | Image bgr8 | person_node | raw colour frames, only during a face check, for face_node |
 | `/marco/person/detections` | marco_search_msgs/PersonDetections | person_node | people in one frame, in the camera optical frame |
 | `/marco/person/image/compressed` | CompressedImage | person_node | annotated frame |
 | `/marco/person/depth` (+ `/camera_info`) | Image 16UC1 (mm), CameraInfo | person_node | depth aligned to colour, downsampled; only while subscribed (thermal_node) |
@@ -335,8 +400,14 @@ to need changing:
 |---|---|---|
 | `search.move_period_s` | 10.0 | Stops to sense more or less often |
 | `search.listen_s` | 3.7 | Children who answer slowly |
-| `search.marco_max_calls` | 3 | How often Marco calls at one stop without a clear Polo |
+| `search.marco_max_calls` | 2 | How often Marco calls at one stop without a clear Polo |
+| `search.marco_from_stop` | 4 | First stop of a round that calls "Marco"; earlier stops only look (1 = from the start) |
+| `search.marco_every_stops` | 2 | After that, call at every Nth stop; the others only look (1 = every stop) |
+| `search.look_s` | 3.0 | Camera / thermal time at a look-only stop |
 | `search.found_distance_m` | 1.6 | Bystanders near the robot |
+| `search.face_attempts` | 15 | Face checks before giving up on a person |
+| `search.reject_forget_s` | 60.0 | How long a person whose face failed is left alone |
+| `face_node.threshold` | 0.50 | Face match strictness (higher = easier match; DeepFace's own SFace value is 0.593). Launch `face_threshold:=0.55` |
 | `planner.standoff_m` | 1.0 | How close Marco drives to the believed position |
 | `person_node.imgsz` / `device` | 640 / `"0"` | YOLO speed (`cpu` without a GPU) |
 | `person_node.tensorrt` / `half` | true / true | TensorRT FP16 engine on the GPU, about 2x faster; falls back to PyTorch (launch `yolo_trt:=false` to turn it off) |
@@ -356,10 +427,12 @@ to need changing:
 cd $REPO/marco_search && python3 -m pytest -q test
 ```
 
-These 48 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
+These 67 checks cover Sid's grid on map-frame coordinates, Polo plus camera fusion, two-person
 mixtures, the camera-miss evidence, all planner modes, free-space goal fixing, the state
 machine's timing, failure handling, found and e-stop, the radar's tracks, weight and misses, and the thermal distances from RealSense
-depth (thermal_core, with the real calibration). They need no ROS nodes.
+depth (thermal_core, with the real calibration), and the face check (VERIFY: match, give up after
+15 checks, people ruled out and forgotten again, face_node silent; face distances; the belief's
+"not here"). They need no ROS nodes.
 
 ## Not done yet
 

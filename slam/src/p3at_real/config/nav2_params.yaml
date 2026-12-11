@@ -2,7 +2,8 @@
 # Based on nav2_bringup/params/nav2_params.yaml (Humble 1.1.20); only the servers navigation_launch.py
 # starts are here. No AMCL / map_server: RTAB-Map publishes /map and map -> odom.
 #
-# Frames: map (RTAB-Map) -> odom (RKO-LIO) -> base_link (robot centre, axle height ~0.11 m above floor).
+# odom_topic below is replaced by nav.launch.py's odom_topic argument (default /odometry/fused, 8 Dec).
+# Frames: map (RTAB-Map) -> odom (odom_fusion, or RKO-LIO with odom_source:=lio) -> base_link (robot centre, axle height ~0.11 m above floor).
 # Obstacles: /scan, flattened from /unilidar/cloud by pointcloud_to_laserscan (nav.launch.py).
 # Speeds are deliberately low for first tests: raise desired_linear_vel AND the velocity_smoother limits
 # AND cmd_vel_mux's nav cap (robot.launch.py nav_max_linear / nav_max_angular).
@@ -17,7 +18,12 @@ bt_navigator:
     robot_base_frame: base_link
     odom_topic: /rko_lio/odom
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # ms a BT action node waits for a server to *acknowledge* a goal (not to finish it). Nav2's default
+    # of 20 is two BT ticks: on the loaded Jetson (8 Dec, cores 3-5 at 100 %) a healthy planner often
+    # missed it, the BT took that as failure and ran recoveries, whose spin / backup / wait requests
+    # timed out the same way (18:44 run: 18 compute_path_to_pose + 19 recovery timeouts). Waiting is
+    # non-blocking (the node returns RUNNING), so a longer timeout costs nothing while servers are up.
+    default_server_timeout: 200
     wait_for_service_timeout: 1000
     # Default BTs: navigate_to_pose_w_replanning_and_recovery.xml / ..._through_poses_...
     plugin_lib_names:
@@ -150,6 +156,12 @@ local_costmap:
           data_type: "LaserScan"
           marking: True
           clearing: True
+          # 8 Dec: ~77 % of /scan beams have no point in the height band (+inf). Without this they
+          # clear nothing, so every stray L2 point (~40 per cloud, each in < 20 % of scans) stayed
+          # marked: the costmaps filled up (run 20261208_141048: 600-800 lethal cells in the 4 x 4 m
+          # local costmap within a minute, the whole room "inscribed") and the search found no goal.
+          # An empty beam now clears out to raytrace_max_range; real obstacles are re-marked every scan.
+          inf_is_valid: True
           max_obstacle_height: 2.0     # /scan is already cut to the robot's height band
           obstacle_max_range: 3.5
           obstacle_min_range: 0.0
@@ -157,8 +169,11 @@ local_costmap:
           raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.6
-        cost_scaling_factor: 3.0
+        # 8 Dec: 0.6 / 3.0 needed 0.41 m from every obstacle for cost <= 60 (search goals) and left 35 %
+        # of the floor within 3 m usable in this room; 0.5 / 6.0 needs 0.34 m (48 %). The footprint's
+        # corners are 0.37 m from the centre, so plans still keep the body clear.
+        inflation_radius: 0.5
+        cost_scaling_factor: 6.0
       always_send_full_costmap: True
 
 global_costmap:
@@ -188,6 +203,12 @@ global_costmap:
           data_type: "LaserScan"
           marking: True
           clearing: True
+          # 8 Dec: ~77 % of /scan beams have no point in the height band (+inf). Without this they
+          # clear nothing, so every stray L2 point (~40 per cloud, each in < 20 % of scans) stayed
+          # marked: the costmaps filled up (run 20261208_141048: 600-800 lethal cells in the 4 x 4 m
+          # local costmap within a minute, the whole room "inscribed") and the search found no goal.
+          # An empty beam now clears out to raytrace_max_range; real obstacles are re-marked every scan.
+          inf_is_valid: True
           max_obstacle_height: 2.0
           obstacle_max_range: 3.5
           obstacle_min_range: 0.0
@@ -195,8 +216,11 @@ global_costmap:
           raytrace_min_range: 0.0
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        inflation_radius: 0.6
-        cost_scaling_factor: 3.0
+        # 8 Dec: 0.6 / 3.0 needed 0.41 m from every obstacle for cost <= 60 (search goals) and left 35 %
+        # of the floor within 3 m usable in this room; 0.5 / 6.0 needs 0.34 m (48 %). The footprint's
+        # corners are 0.37 m from the centre, so plans still keep the body clear.
+        inflation_radius: 0.5
+        cost_scaling_factor: 6.0
       always_send_full_costmap: True
 
 planner_server:

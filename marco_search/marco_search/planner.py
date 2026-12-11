@@ -11,11 +11,18 @@ looks at how concentrated the belief is before choosing what to do:
   explore   the belief is spread out (e.g. one bearing): drive explore_step_m in the direction that
             holds the most belief mass. The next "Marco" from the new spot gives a second
             bearing; where the wedges cross the belief becomes concentrated.
-  scan      no evidence yet (peak_ratio < min_peak_ratio), or standing at the peak facing it and
-            the child is still not seen: turn scan_turn_deg and creep scan_step_m so the camera
-            sees somewhere new (only if scan_when_no_evidence).
+  turn      no evidence yet (peak_ratio < min_peak_ratio), or standing at the peak facing it and
+            the child is still not seen: turn scan_turn_deg on the spot (a goal at the robot's own
+            position with a new heading), so the camera sees somewhere new. At most scan_turns turns
+            per round (5 x 60 deg + the first view = all round); after that, explore instead.
+  scan      the same situations with scan_turn_in_place false (the old behaviour): turn
+            scan_turn_deg and creep scan_step_m. 9 Dec: Nav2 counts a goal as reached within
+            0.27 m, so each creep moved ~0.28 m and six 60 deg turns drove the robot round a
+            0.5 m hexagon back to its start (13 stops, 3 min, in the 21:34 run).
 
-Every goal is then moved to the nearest cell the costmap says the robot can stand in.
+Every goal is then moved to the nearest cell the costmap says the robot can stand in: cost <=
+free_cost_max, or if there is none in reach (cluttered room, 8 Dec: the search stood still calling
+"Marco" for minutes with "no free cell"), the nearest cell <= fallback_cost_max.
 """
 import math
 from dataclasses import dataclass, field
@@ -36,8 +43,12 @@ class PlannerConfig:
     min_goal_distance_m: float = 0.4
     scan_when_no_evidence: bool = True
     scan_turn_deg: float = 60.0
-    scan_step_m: float = 0.5
+    scan_turn_in_place: bool = True      # turn on the spot (needs goto_point's /goto/pose)
+    scan_turns: int = 5                  # turns per round before exploring with no evidence
+    scan_step_m: float = 0.5             # scan_turn_in_place false only: creep this far
     free_cost_max: int = 60              # OccupancyGrid costmap value (0..100) a goal may have
+    fallback_cost_max: int = 90          # ... or up to this when nothing <= free_cost_max is in reach
+                                         # (99 = the footprint would touch an obstacle). 0 = no fallback
     allow_unknown: bool = True           # nav2_params.yaml: NavFn allow_unknown: true
     goal_search_radius_m: float = 1.0
 
@@ -68,26 +79,28 @@ class Costmap:
 class Goal:
     x: float
     y: float
-    mode: str                         # approach | look | explore | scan
+    mode: str                         # approach | look | explore | turn | scan
     reason: str
+    yaw: float = None                 # heading to end at (turn), None = face the way it drives
     target_xy: tuple = None           # believed child position (approach / look)
     adjusted: bool = False            # moved to free space
     info: dict = field(default_factory=dict)
 
 
-def _acceptable(cost, config):
+def _acceptable(cost, config, cost_max=None):
     if cost is None:
         return False                  # outside the costmap: Nav2 cannot plan there
     if cost < 0:
         return config.allow_unknown
-    return cost <= config.free_cost_max
+    return cost <= (config.free_cost_max if cost_max is None else cost_max)
 
 
-def make_free(goal_xy, robot_xy, costmap, config):
-    """Nearest acceptable point to goal_xy; falls back to points on the way back to the robot.
-    Returns (x, y, adjusted) or None if nothing acceptable was found."""
+def make_free(goal_xy, robot_xy, costmap, config, cost_max=None):
+    """Nearest acceptable point (cost <= cost_max, default free_cost_max) to goal_xy; falls back to
+    points on the way back to the robot. Returns (x, y, adjusted) or None if nothing was found."""
+    cost_max = config.free_cost_max if cost_max is None else cost_max
     gx, gy = goal_xy
-    if costmap is None or _acceptable(costmap.cost(gx, gy), config):
+    if costmap is None or _acceptable(costmap.cost(gx, gy), config, cost_max):
         return gx, gy, False
     res = costmap.resolution
     radius_cells = int(math.ceil(config.goal_search_radius_m / res))
@@ -99,7 +112,7 @@ def make_free(goal_xy, robot_xy, costmap, config):
     ii, jj = ii[inside], jj[inside]
     if ii.size:
         costs = costmap.data[jj, ii].astype(int)
-        ok = (costs >= 0) & (costs <= config.free_cost_max)
+        ok = (costs >= 0) & (costs <= cost_max)
         if config.allow_unknown:
             ok |= costs < 0
         cx = costmap.origin_x + (ii + 0.5) * res
@@ -120,7 +133,7 @@ def make_free(goal_xy, robot_xy, costmap, config):
         y = robot_xy[1] + f * (gy - robot_xy[1])
         if math.hypot(x - robot_xy[0], y - robot_xy[1]) < config.min_goal_distance_m:
             break
-        if _acceptable(costmap.cost(x, y), config):
+        if _acceptable(costmap.cost(x, y), config, cost_max):
             return x, y, True
     return None
 
@@ -149,8 +162,10 @@ def _wrap(a):
     return math.atan2(math.sin(a), math.cos(a))
 
 
-def choose_goal(belief, XX, YY, robot_xy, robot_yaw, config=None, costmap=None):
-    """Pick the next goal. Returns (Goal or None, info dict). None = stay and sense again."""
+def choose_goal(belief, XX, YY, robot_xy, robot_yaw, config=None, costmap=None, turns_done=0):
+    """Pick the next goal. Returns (Goal or None, info dict). None = stay and sense again.
+
+    turns_done: turn goals already chosen this round (search_manager counts them)."""
     config = config or PlannerConfig()
     belief = np.asarray(belief, dtype=float)
     rx, ry = float(robot_xy[0]), float(robot_xy[1])
@@ -161,12 +176,27 @@ def choose_goal(belief, XX, YY, robot_xy, robot_yaw, config=None, costmap=None):
     info = {"peak_xy": [round(peak[0], 2), round(peak[1], 2)], "peak_ratio": round(peak_ratio, 2),
             "mass_near_peak": round(mass, 3)}
 
+    def explore(why=""):
+        direction, share = belief_direction(belief, XX, YY, (rx, ry), config)
+        if direction is None:
+            return None
+        info["direction_deg"] = round(math.degrees(direction), 1)
+        return Goal(rx + config.explore_step_m * math.cos(direction),
+                    ry + config.explore_step_m * math.sin(direction), "explore",
+                    f"{why}belief spread out: heading {math.degrees(direction):+.0f} deg "
+                    f"({share:.0%} of belief that way)")
+
     def scan(reason):
         if not config.scan_when_no_evidence:
             return None
         heading = robot_yaw + math.radians(config.scan_turn_deg)
-        return Goal(rx + config.scan_step_m * math.cos(heading), ry + config.scan_step_m * math.sin(heading),
-                    "scan", reason)
+        if not config.scan_turn_in_place:
+            return Goal(rx + config.scan_step_m * math.cos(heading), ry + config.scan_step_m * math.sin(heading),
+                        "scan", reason)
+        if turns_done < config.scan_turns:
+            return Goal(rx, ry, "turn", f"{reason}: turning {config.scan_turn_deg:+.0f} deg on the spot "
+                                        f"(turn {turns_done + 1}/{config.scan_turns})", yaw=_wrap(heading))
+        return explore(f"{reason}, looked all round already: ")
 
     goal = None
     if peak_ratio < config.min_peak_ratio:
@@ -186,19 +216,21 @@ def choose_goal(belief, XX, YY, robot_xy, robot_yaw, config=None, costmap=None):
         else:
             goal = scan("at the likely position, facing it, nobody seen: looking around")
     else:
-        direction, share = belief_direction(belief, XX, YY, (rx, ry), config)
-        if direction is None:
+        goal = explore()
+        if goal is None:
             goal = scan("belief is outside the search range")
-        else:
-            info["direction_deg"] = round(math.degrees(direction), 1)
-            goal = Goal(rx + config.explore_step_m * math.cos(direction),
-                        ry + config.explore_step_m * math.sin(direction), "explore",
-                        f"belief spread out: heading {math.degrees(direction):+.0f} deg "
-                        f"({share:.0%} of belief that way)")
 
     if goal is None:
         return None, dict(info, reason="no goal")
+    if goal.mode == "turn":                  # stays where it stands: nothing to move or check
+        goal.info = info
+        return goal, dict(info, reason=goal.reason, mode=goal.mode)
     free = make_free((goal.x, goal.y), (rx, ry), costmap, config)
+    if free is None and config.fallback_cost_max > config.free_cost_max:
+        free = make_free((goal.x, goal.y), (rx, ry), costmap, config, config.fallback_cost_max)
+        if free is not None:
+            info["near_obstacles"] = True
+            goal.reason += f" (no cell <= {config.free_cost_max} in reach: using one close to obstacles)"
     if free is None:
         return None, dict(info, reason=f"{goal.mode}: no free cell near ({goal.x:.2f}, {goal.y:.2f})")
     goal.x, goal.y, goal.adjusted = free

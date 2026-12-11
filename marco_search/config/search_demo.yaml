@@ -22,9 +22,17 @@ belief_node:
     audio_max_reliability: 0.8      # cap on how much one bearing counts against uniform clutter
     polo_min_confidence: 0.15       # a recognised Polo with a weaker direction than this is ignored.
                                     # Weak bearings count weakly anyway (reliability = confidence)
+    # A Polo that no earlier Polo of the round agrees with is widened (9 Dec 21:39: the first bearing
+    # was +48 deg, the child at -40 deg). Agree = the two wedges cross within polo_agree_deg.
+    polo_lone_std_scale: 1.5        # 1 = off
+    polo_agree_deg: 30.0
+    polo_agree_range_m: 8.0
+    polo_memory_s: 120.0
     # Camera
     camera_min_confidence: 0.4
-    camera_floor: 0.05              # one sighting counts ~20x (was 1e-6: one sighting outweighed every Polo)
+    # One sighting counts ~1/camera_floor x. 0.02 = ~50x (9 Dec; 0.05 = ~20x let a Polo wedge outweigh
+    # the camera seeing the child three stops running; 1e-6 on 3 Dec outweighed every Polo).
+    camera_floor: 0.02
     # false (3 Dec): only one camera update per sensing stop. With onlookers (2-4 people in view) the
     # updates every 2 s while driving piled up on them and pulled the robot to the crowd.
     camera_outside_sensing: false
@@ -35,7 +43,7 @@ belief_node:
     miss_max_range_m: 3.5
     # Radar (LD2450 via radar_publisher, /radar/targets). Only frames from a sensing stop count; one
     # update when the stop ends. It sees every person, child or not, so it counts less than the camera.
-    radar_enabled: true             # launch sets this from radar:=
+    radar_enabled: true             # launch sets this from radar:= (default true)
     radar_topic: /radar/targets
     radar_min_range_m: 0.3
     radar_max_range_m: 5.0          # LD2450: 6 m on paper; targets past this are ignored
@@ -43,7 +51,7 @@ belief_node:
     radar_cluster_radius_m: 0.5     # targets this close across frames are the same person
     radar_min_fraction: 0.3         # seen in at least 30 % of the stop's frames, else a ghost
     radar_std_m: 0.3                # position spread of one radar person
-    radar_floor: 0.2                # one radar person counts ~5x (camera sighting ~20x)
+    radar_floor: 0.2                # one radar person counts ~5x (camera sighting ~50x)
     radar_apply_misses: true        # nobody on the radar -> less likely inside its view
     radar_miss_p_detect: 0.3        # kept low: a child keeping still may not show up on the radar
     radar_min_frames: 5             # fewer frames in a stop = radar not running, no update
@@ -55,6 +63,16 @@ belief_node:
     thermal_miss_p_detect: 0.3      # kept low: the RealSense miss already covers most of the same view
     thermal_miss_max_range_m: 3.5   # thermal distances come from the RealSense depth: same trusted range
     thermal_min_frames: 3           # fewer frames in a stop = thermal_node not running, no update
+    # Someone warm but never with depth (beyond the RealSense range): their direction as a wedge.
+    thermal_bearing_enabled: true
+    thermal_bearing_floor: 0.3      # the wedge counts ~3x (a placed thermal person ~5x)
+    thermal_bearing_min_std_deg: 3.0
+    thermal_bearing_min_range_m: 0.5
+    thermal_bearing_max_range_m: 8.0
+    thermal_bearing_min_fraction: 0.2   # seen in that direction in at least 20 % of the stop's frames
+    not_here_radius_m: 1.0          # a person whose face failed: belief and later sightings within this are dropped
+    not_here_keep: 0.05             # the belief there keeps 5 % of its weight
+    not_here_forget_s: 60.0         # people there count again after this (keep = search.reject_forget_s)
     summary_radius_m: 0.75
     viz_ratio_max: 20.0             # /marco/belief/grid: 100 = 20x the uniform probability
 
@@ -97,6 +115,21 @@ thermal_node:                       # launch with thermal:=true; distances from 
     image_rate_hz: 2.0
     jpeg_quality: 70
 
+face_node:                          # launch with face:=true (the default); runs on marco_face_detection/face_env
+  ros__parameters:
+    source: camera                  # camera | sim (launch sets sim when sim:=true)
+    reference_path: ""              # empty = marco_face_detection/reference.jpg (the phone app's upload)
+    model_name: SFace               # as marco_face_detection/face_detection.py
+    detector_backend: opencv
+    threshold: 0.50                 # match = face distance <= this (face_detection.py's CUSTOM_THRESHOLD).
+                                    # DeepFace's own SFace default is 0.593: raise it if real matches fail
+    min_face_confidence: 0.5        # weaker face detections are not faces
+    rate_hz: 2.0                    # checks per second at most (~0.15 s each on the Orin): 15 checks >= 7.5 s
+    reference_max_side: 1280        # the phone photo is shrunk to this before finding its face
+    frame_max_age_s: 1.0
+    publish_image: true             # /marco/face/image/compressed for Foxglove
+    sim_match_after: 3              # sim only: check 3 matches (0 = never)
+
 search_manager:
   ros__parameters:
     map_frame: map
@@ -105,6 +138,7 @@ search_manager:
     use_costmap: true               # move goals out of obstacles using /global_costmap/costmap
     search:
       move_period_s: 10.0           # stop and sense at least this often while driving (code default 5.0; 10 s on 3 Dec)
+      approach_max_s: 40.0          # an approach (or face-check "closer" move) drives to its goal, at most this long
       settle_s: 0.8
       call_marco: true
       marco_clip: marco
@@ -112,7 +146,14 @@ search_manager:
       speech_start_timeout_s: 1.5
       speech_max_s: 6.0
       listen_s: 3.7                 # how long the child has to answer after "Marco" (+ kws_delay = 5 s)
-      marco_max_calls: 3            # no clear Polo within the 5 s: call "Marco" again, at most 3 calls per stop
+      marco_max_calls: 2            # no clear Polo within the 5 s: call "Marco" again, at most 2 calls per stop
+      # Explore first (9 Dec): audio was unreliable (no Polo in a whole round) and 3 calls cost ~20 s per
+      # stop against 5-8 s of driving. Stops 1-3 only look (camera + thermal for look_s); from stop 4,
+      # every 2nd stop calls Marco. A Polo heard at a look-only stop still counts.
+      # marco_from_stop: 1 + marco_every_stops: 1 = audio first at every stop, as before.
+      marco_from_stop: 4
+      marco_every_stops: 2
+      look_s: 3.0                   # camera / thermal time at a look-only stop (YOLO ~2-3 frames/s)
       polo_sure_confidence: 0.5     # a Polo at least this confident ends the calling at once
       polo_min_confidence: 0.15     # weaker = not an answer (keep equal to belief_node.polo_min_confidence)
       kws_delay_s: 1.3              # audio_node publishes a keyword ~1.1 s after it was spoken
@@ -124,6 +165,29 @@ search_manager:
       found_confidence: 0.5
       found_frames: 2
       reset_belief_on_start: true
+      # Face check before "found you" (launch face:=true sets face_check). The robot stays still while
+      # face_node checks; no match in face_attempts checks = not the child: ignore them, search on.
+      face_check: false
+      face_attempts: 15
+      face_matches_needed: 1
+      face_start_timeout_s: 8.0
+      face_unavailable_found: true  # face_node not answering: true = "found you" anyway (logged as unchecked)
+      face_max_s: 40.0
+      reject_radius_m: 1.0          # a person whose face failed is not checked again within this ...
+      reject_forget_s: 60.0         # ... for this long: then they get another check (face turned away?)
+      wrong_person_clip: ""         # a speech_node clip to say after a failed check ("" = say nothing)
+      face_prompt_clip: show_face   # "I found someone! Look at me so I can see your face." (VERIFY starts)
+      face_reprompt_clip: look_at_me  # "Look at me, please!" ...
+      face_prompt_every: 6          # ... after 6 checks in a row with no face (~3 s). While Marco speaks
+                                    # only a match counts, so the person has time to turn round
+      face_closer: true             # no face in any check: drive to face_closer_m from them, check again (once)
+      face_closer_m: 1.0            # 9 Dec: face found at 1.2 m in ~9 s, never at 1.5 m in 36 s
+      # Hiding time: run_demo.sh sends "countdown" when the phone app uploads a photo. Marco counts
+      # "ten ... one, ready or not, here I come!" (marco_audio/clips/countdown.wav, 12.5 s) and the
+      # round starts when the clip ends. "start" skips the countdown, "stop" cancels it.
+      countdown_s: 10.0
+      countdown_clip: countdown
+      countdown_speech_max_s: 5.0   # wait at most this long past countdown_s for the clip to end
     planner:
       min_peak_ratio: 3.0
       localised_radius_m: 0.75
@@ -134,9 +198,12 @@ search_manager:
       angle_bin_deg: 10.0
       look_heading_tol_deg: 30.0
       min_goal_distance_m: 0.4
-      scan_when_no_evidence: true   # no Polo yet: turn and creep so the camera sees somewhere new
+      scan_when_no_evidence: true   # no evidence yet: turn so the camera sees somewhere new
       scan_turn_deg: 60.0
-      scan_step_m: 0.5
+      scan_turn_in_place: true      # turn on the spot (false = the old turn + creep, which drove in circles)
+      scan_turns: 5                 # 5 x 60 deg + the first view = all round, once per round; then explore
+      scan_step_m: 0.5              # scan_turn_in_place false only
       free_cost_max: 60
+      fallback_cost_max: 90         # nothing <= 60 in reach (cluttered room): accept up to 90 (99 = touching)
       allow_unknown: true
       goal_search_radius_m: 1.0

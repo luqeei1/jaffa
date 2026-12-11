@@ -1,0 +1,14 @@
+mic_direction_test 2026-12-09 21:51, mic yaw +180.0 deg, min confidence 0.2, polo only False
+
+angle   sounds  measured   error   spread
+    +0       3      -7.4    -7.4     1.7
+   +45       2     +15.5   -29.6    27.8
+   +90       3     +88.2    -1.8     3.8
+
+fit, as measured: offset -10.2 deg, 18.0 deg RMS left
+fit, mirrored:    offset +55.5 deg, 85.7 deg RMS left
+
+Constant offset: -10.2 deg (the bearings point 10 deg clockwise / to the right of the truth).
+Left over after removing it: 18.0 deg RMS.
+Suggested: MIC_YAW_DEG=-170 (now 180), e.g.
+    MIC_YAW_DEG=-170 marco_search/scripts/run_demo.sh

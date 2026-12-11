@@ -9,10 +9,14 @@ Out:
   /marco/person/depth             sensor_msgs/Image 16UC1 (mm), depth aligned to colour, downsampled
   /marco/person/depth/camera_info by depth_stride, for each processed frame (realsense only, and only
                                   while someone subscribes): thermal_node takes its distances from it
+  /marco/person/color             sensor_msgs/Image bgr8, the full colour frame, for face_node: only
+                                  during a face check and while someone subscribes (realsense only)
 In:
   /marco/search/sensing           std_msgs/Bool (latched). With run_when:=sensing (default) YOLO
                                   only runs while the robot stops to sense, which keeps the
                                   Jetson's CPU free for SLAM and Nav2 while it drives.
+  /marco/face/active              std_msgs/Bool (latched), from search_manager: a face check is on.
+                                  The camera keeps running then too (sensing is off during it).
 
 Sources (parameter `source`):
   realsense  RealSense D435i through pyrealsense2 (rgbd/sources/RealSenseSource) + YOLO.
@@ -93,6 +97,7 @@ class PersonNode(Node):
             raise ValueError(f"run_when must be sensing or always, not '{self.run_when}'")
 
         self.sensing = False
+        self.face_active = False
         self.frames = 0
         self.last_image = 0.0
         self.stop = threading.Event()
@@ -100,7 +105,9 @@ class PersonNode(Node):
         self.image_pub = self.create_publisher(CompressedImage, "/marco/person/image/compressed", 2)
         self.depth_pub = self.create_publisher(Image, "/marco/person/depth", 2)
         self.depth_info_pub = self.create_publisher(CameraInfo, "/marco/person/depth/camera_info", 2)
+        self.color_pub = self.create_publisher(Image, "/marco/person/color", 2)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
+        self.create_subscription(Bool, "/marco/face/active", self.on_face_active, LATCHED)
 
         if self.source == "sim":
             from rgbd.core import PipelineConfig
@@ -116,7 +123,13 @@ class PersonNode(Node):
             self.thread.start()
 
     def active(self):
-        return self.run_when == "always" or self.sensing
+        return self.run_when == "always" or self.sensing or self.face_active
+
+    def on_face_active(self, msg):
+        if bool(msg.data) != self.face_active:
+            self.face_active = bool(msg.data)
+            self.get_logger().info("Face check ON: camera running for face_node" if self.face_active else
+                                   "Face check off")
 
     def on_sensing(self, msg):
         if bool(msg.data) != self.sensing:
@@ -213,6 +226,8 @@ class PersonNode(Node):
                              pipeline.last_detect_ms, "rgbd")
                 if self.publish_depth and self.depth_pub.get_subscription_count() > 0:
                     self.publish_depth_image(depth_m, source.intrinsics, stamp)
+                if self.face_active and self.color_pub.get_subscription_count() > 0:
+                    self.publish_color(color, stamp)
                 if cv2 is not None and now - self.last_image >= self.image_period:
                     self.last_image = now
                     self.publish_annotated(cv2, color, evidence, stamp, pipeline.last_detect_ms)
@@ -251,6 +266,16 @@ class PersonNode(Node):
                                + (f" [{detector.model_path}, imgsz {detector.imgsz}]" if detector.tensorrt else "")
                                + ("  (engine built this run)" if detector.engine_built else ""))
         return detector
+
+    def publish_color(self, color, stamp):
+        """The raw colour frame (BGR, as rgbd's RealSenseSource gives it) for face_node."""
+        frame = np.ascontiguousarray(color, dtype=np.uint8)
+        img = Image()
+        img.header.stamp, img.header.frame_id = stamp.to_msg(), self.frame_id
+        img.height, img.width = frame.shape[:2]
+        img.encoding, img.is_bigendian, img.step = "bgr8", 0, frame.shape[1] * 3
+        img.data = frame.tobytes()
+        self.color_pub.publish(img)
 
     def publish_depth_image(self, depth_m, intrinsics, stamp):
         """Depth aligned to colour (same frame and stamp as the detections), downsampled, in mm."""

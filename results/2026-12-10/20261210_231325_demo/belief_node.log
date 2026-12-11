@@ -1,0 +1,8 @@
+[INFO] [1796944482.092104036] [belief_node]: Belief grid 321 x 321 cells at 0.05 m in 'map': x -6.0..10.0, y -8.0..8.0 m
+[INFO] [1796944558.829725772] [belief_node]: Belief reset to uniform
+[INFO] [1796944562.665935513] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796944562.762196353] [belief_node]: Thermal: nobody warm in 12 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796944562.851588239] [belief_node]: Camera: nobody in view in 12 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796944570.163769025] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796944570.253193362] [belief_node]: THERMAL BEARING: someone warm at +101 deg in map (+-5) in 100% of 13 frames, no depth: wedge 0.5-8 m from (0.04, 0.09)
+[INFO] [1796944570.355958663] [belief_node]: Camera: nobody in view in 14 frames: lowering the belief inside its view (p_detect 0.5)

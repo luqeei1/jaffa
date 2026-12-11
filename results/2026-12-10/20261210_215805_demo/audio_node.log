@@ -1,0 +1,21 @@
+[INFO] [1796939993.836371582] [audio_node]: Keyword spotting is on: listening for marco, polo on channel 1 (model vosk-model-small-en-us-0.15, confidence at least 0.6). Each message now goes out about 1.1 s after its sound started.
+[INFO] [1796939993.839001939] [audio_node]: A game word's direction is measured again from 5 ms before to 30 ms after its start, and scored from its error bar.
+[INFO] [1796939996.655326538] [audio_node]: Listening to device 0: reSpeaker XVF3800 4-Mic Array: USB Audio (hw:0,0). Publishing gcc_phat_robust on /marco/audio/sound_event. Stay quiet for a moment...
+[INFO] [1796939997.188422917] [audio_node]: Background -76 dBFS, so a sound must pass -66 dBFS. Listening.
+[INFO] [1796939998.722197173] [audio_node]: Sound at 0.89 s ignored: Marco was speaking.
+[INFO] [1796940001.478209102] [audio_node]: Sound at 1.98 s ignored: Marco was speaking.
+[INFO] [1796940001.782281179] [audio_node]: Sound at 3.90 s ignored: Marco was speaking.
+[INFO] [1796940004.611996151] [audio_node]: Sound at 6.33 s ignored: Marco was speaking.
+[INFO] [1796940022.590437681] [audio_node]: #1: +152.3 deg  (+-3.7)  confidence 0.67  level -75 dBFS
+[INFO] [1796940026.686429364] [audio_node]: #2: -150.6 deg  (+-1.5)  confidence 0.99  level -70 dBFS
+[INFO] [1796940032.391506172] [audio_node]: Sound at 32.53 s ignored: Marco was speaking.
+[INFO] [1796940034.096345953] [audio_node]: #3: +151.2 deg  (+-8.7)  confidence 0.63  level -66 dBFS  [drop pair 0-2]  keyword POLO (1.00)  [voice window; first 2 ms said +0.5 deg, confidence 0.41]
+[INFO] [1796940060.170097187] [audio_node]: Sound at 58.49 s ignored: Marco was speaking.
+[INFO] [1796940066.049923334] [audio_node]: Sound at 64.65 s ignored: Marco was speaking.
+[INFO] [1796940084.856015546] [audio_node]: Sound at 83.01 s ignored: Marco was speaking.
+[INFO] [1796940087.948718415] [audio_node]: Sound at 85.85 s ignored: Marco was speaking.
+[INFO] [1796940092.629673375] [audio_node]: #4: -173.0 deg  (+-23.8)  confidence 0.00  level -73 dBFS  [inconsistent]
+[INFO] [1796940094.165914333] [audio_node]: #5:  +99.8 deg  (+-37.9)  confidence 0.00  level -75 dBFS  [inconsistent]
+[INFO] [1796940096.243656212] [audio_node]: #6:  -81.4 deg  (+-5.7)  confidence 0.36  level -71 dBFS  [drop pair 1-3]
+[INFO] [1796940099.019844682] [audio_node]: #7: +158.0 deg  (+-10.1)  confidence 0.02  level -74 dBFS  [inconsistent]
+[INFO] [1796940102.249201553] [audio_node]: #8:  -40.1 deg  (+-1.5)  confidence 0.91  level -67 dBFS

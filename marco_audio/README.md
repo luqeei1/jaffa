@@ -535,6 +535,8 @@ fields. This folder is a ROS 2 Humble package with two nodes:
   `en_US-bryce-medium` voice (see Sources). To remake one: `pip install piper-tts`, then
   `python -m piper.download_voices en_US-bryce-medium`, then
   `python -m piper -m en_US-bryce-medium -f clips/marco.wav -- "Marco!"`.
+  The game's countdown and face-check clips (`countdown`, `show_face`, `look_at_me`) come from
+  `tools/make_game_clips.py --model en_US-bryce-medium.onnx`, same voice.
   `tools/make_placeholder_clips.py` writes beeps over them, so run it only to get the beeps back.
 - The message type is a package of its own, `../marco_audio_msgs` (`msg/SoundEvent.msg`).
 

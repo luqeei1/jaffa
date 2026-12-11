@@ -63,3 +63,31 @@ Plan an approproate path (perhaps limited by time or distance) then drive toward
    Any running state:  camera sees a person ≤ 1.6 m in front, 2 frames in a row ──► FOUND ("found you", stops)
                        e-stop ──► PAUSED (release the e-stop, then "start" ──► SETTLE)
                        "stop" ──► IDLE        "pause" ──► PAUSED
+
+
+
+---
+
+
+Phone: pick photo → LET'S PLAY → upload (must contain a face) → reference.jpg
+          │
+          ▼  run_demo.sh sees the new photo (only if no round is running)
+   COUNTDOWN 10 s  (child hides; s = start now, x = cancel)
+                   (the s key in run_demo.sh starts here too; n = start with no countdown)
+          │  sends "start": belief map reset
+          ▼
+ ┌─► SENSE/settle   stop, let the robot come to rest            0.8 s
+ │   SENSE/call     camera + thermal on, robot says "Marco"
+ │   SENSE/listen   wait for "Polo" (+1.3 s keyword delay)       5 s
+ │                  no clear Polo → call again (max 3 calls)
+ │   SENSE/update   sensors off; belief map applies this stop's evidence:
+ │                    Polo bearing + RealSense people/"nobody here" + thermal people/"nobody warm"
+ │   decide         planner: explore / approach / look / scan → goal
+ └── MOVE           drive to the goal for at most 10 s
+          │
+  at any point: a person ≤1.6 m in front of the RealSense
+          ▼
+   VERIFY/face      robot still, up to 15 face checks against the photo (~2 a second)
+      match    → FOUND: robot says "found you", round over
+      no match → that spot is ignored for 60 s, back to SENSE
+   e-stop at any time → PAUSED (s resumes)

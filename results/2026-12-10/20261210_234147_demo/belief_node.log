@@ -1,0 +1,53 @@
+[INFO] [1796946235.668568361] [belief_node]: Belief grid 321 x 321 cells at 0.05 m in 'map': x -6.0..10.0, y -8.0..8.0 m
+[INFO] [1796946259.590008416] [belief_node]: Belief reset to uniform
+[INFO] [1796946263.447026251] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946263.447964008] [belief_node]: Thermal: only 0 frames in this stop (is thermal_node running?): no thermal update
+[INFO] [1796946263.463166226] [belief_node]: Sensing window closed with no camera frames (is person_node running?)
+[INFO] [1796946269.904640396] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946270.434433632] [belief_node]: Thermal: nobody warm in 6 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946270.482001564] [belief_node]: Sensing window closed with no camera frames (is person_node running?)
+[INFO] [1796946276.969388556] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946277.057356623] [belief_node]: Thermal: nobody warm in 12 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946277.126635901] [belief_node]: Camera: nobody in view in 14 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946288.662734646] [belief_node]: POLO: bearing +127 deg in map (+-3), confidence 1.00, from (-0.03, 0.03) [TF exact] - no earlier Polo agrees: widened x1.5
+[INFO] [1796946293.251249474] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946293.283942081] [belief_node]: Thermal: nobody warm in 52 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946293.337719712] [belief_node]: Camera: nobody in view in 48 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946307.316304179] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946307.409496902] [belief_node]: Thermal: nobody warm in 10 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946307.493571619] [belief_node]: Camera: nobody in view in 7 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946330.731391152] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946330.774682843] [belief_node]: Thermal: nobody warm in 50 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946330.879964492] [belief_node]: Camera: nobody in view in 49 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946344.932599047] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946344.976311554] [belief_node]: Thermal: nobody warm in 14 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946345.060957316] [belief_node]: Camera: nobody in view in 13 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946367.942152814] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946367.973626102] [belief_node]: THERMAL: 1 person(s) at (3.00, 4.19) conf 0.97 [48 frames, TF exact]
+[INFO] [1796946368.010779661] [belief_node]: CAMERA: 1 person(s) at (0.97, 2.83) conf 0.82 [TF exact]
+[INFO] [1796946382.162882722] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946382.199947930] [belief_node]: Thermal: nobody warm in 14 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946382.269162768] [belief_node]: Camera: nobody in view in 13 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946405.541165248] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946405.604346724] [belief_node]: Thermal: nobody warm in 46 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946405.686634680] [belief_node]: Camera: nobody in view in 43 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946419.605541939] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946419.637677913] [belief_node]: Thermal: nobody warm in 14 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946419.709377866] [belief_node]: Camera: nobody in view in 13 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946440.686273775] [belief_node]: POLO: bearing +71 deg in map (+-9), confidence 0.88, from (0.71, 4.18) [TF exact] - no earlier Polo agrees: widened x1.5
+[INFO] [1796946443.645589130] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946443.708874909] [belief_node]: Thermal: nobody warm in 46 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946443.811509242] [belief_node]: Camera: nobody in view in 52 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946454.641936565] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946454.735107727] [belief_node]: Thermal: nobody warm in 13 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946454.850497919] [belief_node]: Camera: nobody in view in 14 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946475.365772165] [belief_node]: POLO: bearing +171 deg in map (+-5), confidence 1.00, from (1.22, 5.16) [TF exact] - no earlier Polo agrees: widened x1.5
+[INFO] [1796946478.341595994] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946478.374351099] [belief_node]: Thermal: nobody warm in 50 frames: lowering the belief inside its view (p_detect 0.3)
+[INFO] [1796946478.462550116] [belief_node]: Camera: nobody in view in 50 frames: lowering the belief inside its view (p_detect 0.5)
+[INFO] [1796946492.532256198] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946492.562165232] [belief_node]: THERMAL: 1 person(s) at (-1.36, 5.36) conf 0.67 [13 frames, TF exact]
+[INFO] [1796946492.606995214] [belief_node]: CAMERA: 1 person(s) at (-1.36, 5.44) conf 0.90 [TF exact]
+[INFO] [1796946499.986397041] [belief_node]: Radar: only 0 frames in this stop (is radar_publisher running?): no radar update
+[INFO] [1796946499.987343919] [belief_node]: Thermal: only 2 frames in this stop (is thermal_node running?): no thermal update
+[INFO] [1796946500.026148818] [belief_node]: CAMERA: 1 person(s) at (-1.35, 5.49) conf 0.92 [TF exact]

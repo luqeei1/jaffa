@@ -10,7 +10,12 @@ In:
                              with the RealSense depth, in the colour optical frame (thermal_node;
                              only with thermal_enabled)
   /marco/search/sensing      std_msgs/Bool (latched)        true while the robot stops to sense
-  /marco/belief/reset        std_msgs/Empty                 back to a uniform belief
+  /marco/belief/reset        std_msgs/Empty                 back to a uniform belief (and forgets the
+                             not_here spots)
+  /marco/belief/not_here     geometry_msgs/PointStamped (map), from search_manager: the person
+                             standing here failed the face check. The belief within not_here_radius_m
+                             keeps only not_here_keep of its weight, and for not_here_forget_s camera,
+                             thermal and radar people within that radius are left out (they are that person).
   TF map <- mic_array_link / camera optical frame / radar_link, at each measurement's time (SLAM provides
   map -> odom -> base_link; the launch files provide the sensor mounts).
 
@@ -23,9 +28,17 @@ Out:
   /marco/belief/summary      std_msgs/String (JSON)         numbers + what the last update used
   /marco/belief/peak_ratio, /marco/belief/entropy   std_msgs/Float32, for plots
 
+When a sensing stop closes, radar, thermal and camera are applied in that order; the first two publish
+the summary with trigger "sense_part", the camera (or, without camera evidence, an empty publish) with
+"sense_closed". search_manager plans on "sense_closed" only, so it sees the whole stop (9 Dec 21:58:03:
+it planned on the thermal update and missed the camera's sighting a moment later).
+
 When evidence is applied (each observation once):
   Polo bearing   as soon as it arrives, if its sound started inside a sensing window
-                 (polo_requires_sensing) - the answer to this cycle's "Marco".
+                 (polo_requires_sensing) - the answer to this cycle's "Marco". A bearing that no
+                 earlier Polo of the round agrees with (core.bearings_agree: within polo_agree_deg,
+                 from where each was heard) is widened by polo_lone_std_scale: one stray bearing
+                 (a reflection) then pulls the belief less, and a second, agreeing one counts in full.
   camera         frames seen during a sensing window are kept; when the window closes ONE update
                  is made: the best frame with people (mixture of Gaussians), or, if nobody was
                  seen, "nobody here" inside the camera's view (camera_miss_likelihood).
@@ -42,9 +55,13 @@ When evidence is applied (each observation once):
                  thermal_floor: counts less than the RealSense, as both often see the same person),
                  or, if nobody warm was seen, "nobody here" inside the thermal view
                  (thermal_miss_p_detect). Boxes without depth (only a direction) make no update.
+                 Boxes without depth (only a direction): if none had depth during the stop, the
+                 direction seen most steadily is applied as a wedge (core.bearing_likelihood,
+                 thermal_bearing_floor), between thermal_bearing_min/max_range_m.
                  Thermal never ends the search either.
 """
 import array
+import dataclasses
 import json
 import math
 import time
@@ -52,7 +69,7 @@ import time
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
-from geometry_msgs.msg import Point, PoseArray, PoseWithCovarianceStamped
+from geometry_msgs.msg import Point, PointStamped, PoseArray, PoseWithCovarianceStamped
 from nav_msgs.msg import MapMetaData, OccupancyGrid
 from rclpy.node import Node
 from rclpy.time import Time
@@ -75,6 +92,8 @@ class Detection:
         self.confidence = float(msg.confidence)
         self.position = np.array([msg.position.x, msg.position.y, msg.position.z])
         self.covariance = np.array(msg.covariance, dtype=float).reshape(3, 3)
+        self.bearing = np.array([msg.bearing.x, msg.bearing.y, msg.bearing.z], dtype=float)
+        self.bearing_std = float(msg.bearing_std)
 
 
 class BeliefNode(Node):
@@ -91,10 +110,15 @@ class BeliefNode(Node):
         self.sensing_margin_s = p("sensing_margin_s", 0.3)
         self.audio_max_reliability = p("audio_max_reliability", 0.8)
         self.polo_min_confidence = p("polo_min_confidence", 0.15)   # lowest direction confidence used
+        self.polo_lone_std_scale = p("polo_lone_std_scale", 1.5)    # 1 = off
+        self.polo_agree_deg = p("polo_agree_deg", 30.0)
+        self.polo_agree_range_m = p("polo_agree_range_m", 8.0)
+        self.polo_memory_s = p("polo_memory_s", 120.0)              # older Polos are not compared with
         self.camera_min_confidence = p("camera_min_confidence", 0.4)
-        # likelihood away from the people seen (1 at a person): 0.05 = one sighting counts ~20x, about
-        # as much as one clear Polo bearing (~100x inside its wedge vs outside). See camera_likelihood.
-        self.camera_floor = p("camera_floor", 0.05)
+        # likelihood away from the people seen (1 at a person): 0.02 = one sighting counts ~50x.
+        # 0.05 (~20x) until 9 Dec: the camera kept seeing the child but a Polo wedge outweighed it and
+        # the robot explored past them. 1e-6 (3 Dec) was too much the other way. See camera_likelihood.
+        self.camera_floor = p("camera_floor", 0.02)
         self.camera_outside_sensing = p("camera_outside_sensing", True)
         self.camera_update_period_s = p("camera_update_period_s", 2.0)
         self.apply_misses = p("apply_misses", True)
@@ -122,6 +146,15 @@ class BeliefNode(Node):
         self.thermal_miss_p_detect = p("thermal_miss_p_detect", 0.3)
         self.thermal_miss_max_range = p("thermal_miss_max_range_m", 3.5)
         self.thermal_min_frames = p("thermal_min_frames", 3)
+        self.thermal_bearing_enabled = p("thermal_bearing_enabled", True)
+        self.thermal_bearing_floor = p("thermal_bearing_floor", 0.3)
+        self.thermal_bearing_min_std = math.radians(p("thermal_bearing_min_std_deg", 3.0))
+        self.thermal_bearing_min_range = p("thermal_bearing_min_range_m", 0.5)
+        self.thermal_bearing_max_range = p("thermal_bearing_max_range_m", 8.0)
+        self.thermal_bearing_min_fraction = p("thermal_bearing_min_fraction", 0.2)
+        self.not_here_radius = p("not_here_radius_m", 1.0)
+        self.not_here_keep = p("not_here_keep", 0.05)
+        self.not_here_forget_s = p("not_here_forget_s", 60.0)    # 0 = until the next reset
         self.summary_radius = p("summary_radius_m", 0.75)
         self.viz_ratio_max = p("viz_ratio_max", 20.0)
         self.bearing_length = p("bearing_marker_length_m", 6.0)
@@ -140,6 +173,8 @@ class BeliefNode(Node):
         self.last_audio = None            # for markers / summary
         self.last_camera = None
         self.last_used = []
+        self.not_here = []                # (x, y, when) of people ruled out by a face check (this round)
+        self.polos = []                   # (mic_xy, map bearing, when) of the Polos applied this round
 
         self.tf = Buffer()
         self.tf_listener = TransformListener(self.tf, self)
@@ -158,6 +193,7 @@ class BeliefNode(Node):
             self.create_subscription(PersonDetections, self.thermal_topic, self.on_thermal, 10)
         self.create_subscription(Bool, "/marco/search/sensing", self.on_sensing, LATCHED)
         self.create_subscription(Empty, "/marco/belief/reset", self.on_reset, 10)
+        self.create_subscription(PointStamped, "/marco/belief/not_here", self.on_not_here, 10)
         self.create_timer(5.0, lambda: self.publish("republish", [], full=False))   # keeps plots alive
 
         height, width = core.grid_shape()
@@ -191,8 +227,29 @@ class BeliefNode(Node):
         self.radar_frames.clear()
         self.thermal_frames.clear()
         self.last_audio = self.last_camera = self.last_radar = self.last_thermal = None
+        self.not_here = []
+        self.polos = []
         self.get_logger().info("Belief reset to uniform")
         self.publish("reset", [])
+
+    def on_not_here(self, msg):
+        if msg.header.frame_id and msg.header.frame_id != self.map_frame:
+            self.get_logger().warning(f"not_here ignored: frame {msg.header.frame_id}, expected {self.map_frame}")
+            return
+        xy = (float(msg.point.x), float(msg.point.y))
+        self.not_here.append((xy[0], xy[1], self.now_s()))
+        self.get_logger().info(f"NOT HERE: the person at ({xy[0]:.2f}, {xy[1]:.2f}) failed the face check: "
+                               f"belief within {self.not_here_radius} m x {self.not_here_keep}, and people seen "
+                               f"there are left out for {self.not_here_forget_s:g} s")
+        self.apply("not_here", ["not_here"],
+                   visual=core.not_here_likelihood(xy, self.not_here_radius, self.not_here_keep))
+
+    def ruled_out(self):
+        now, keep = self.now_s(), self.not_here_forget_s
+        return [(x, y) for x, y, t in self.not_here if keep <= 0 or now - t < keep]
+
+    def without_ruled_out(self, people):
+        return core.drop_near(people, self.ruled_out(), self.not_here_radius)
 
     def on_sensing(self, msg):
         now = self.now_s()
@@ -231,17 +288,29 @@ class BeliefNode(Node):
             self.get_logger().warning(f"Polo ignored: no TF {self.map_frame} <- {event.header.frame_id}: {note}")
             return
         mic_x, mic_y, mic_yaw = core.planar_pose(matrix)
+        bearing_now = core.wrap(mic_yaw + observation.bearing_rad)
+        recent = [(xy, b) for xy, b, when in self.polos if self.now_s() - when <= self.polo_memory_s]
+        agreed = any(core.bearings_agree(xy, b, (mic_x, mic_y), bearing_now, math.radians(self.polo_agree_deg),
+                                         self.polo_agree_range_m) for xy, b in recent)
+        lone = not agreed and self.polo_lone_std_scale > 1.0
+        if lone:
+            observation = dataclasses.replace(observation,
+                                              std_rad=min(math.pi / 2, observation.std_rad * self.polo_lone_std_scale))
         likelihood, bearing = core.audio_map_likelihood(observation, (mic_x, mic_y), mic_yaw,
                                                         self.audio_max_reliability, self.polo_min_confidence)
         if likelihood is None:
             self.get_logger().info(f"Polo ignored by audio_likelihood (confidence {observation.confidence:.2f})")
             return
-        self.last_audio = {"mic_xy": [mic_x, mic_y], "bearing_map_rad": bearing,
+        self.polos.append(((mic_x, mic_y), bearing, self.now_s()))
+        self.polos = self.polos[-20:]
+        self.last_audio = {"mic_xy": [mic_x, mic_y], "bearing_map_rad": bearing, "lone": lone,
                            "std_rad": float(observation.std_rad), "confidence": float(observation.confidence),
                            "keyword": event.keyword, "level_db": float(event.level_db), "tf": note, "stamp": t}
         self.get_logger().info(
             f"POLO: bearing {math.degrees(bearing):+.0f} deg in map (+-{math.degrees(observation.std_rad):.0f}), "
-            f"confidence {observation.confidence:.2f}, from ({mic_x:.2f}, {mic_y:.2f}) [TF {note}]")
+            f"confidence {observation.confidence:.2f}, from ({mic_x:.2f}, {mic_y:.2f}) [TF {note}]"
+            + (f" - no earlier Polo agrees: widened x{self.polo_lone_std_scale:g}" if lone else
+               " - agrees with an earlier Polo" if recent else ""))
         self.apply("audio", ["audio"], audio=likelihood)
 
     def on_frame(self, msg):
@@ -252,8 +321,8 @@ class BeliefNode(Node):
             self.get_logger().warning(f"Camera frame ignored: no TF {self.map_frame} <- {msg.header.frame_id}: {note}",
                                       throttle_duration_sec=5.0)
             return
-        people = core.detections_to_map([Detection(d) for d in msg.detections], matrix,
-                                        self.camera_min_confidence)
+        people = self.without_ruled_out(core.detections_to_map([Detection(d) for d in msg.detections], matrix,
+                                                               self.camera_min_confidence))
         frame = {"t": t, "people": people, "camera_xy": (matrix[0, 3], matrix[1, 3]),
                  "heading": core.optical_heading(matrix), "h_fov": float(msg.h_fov), "tf": note}
         open_window = self.windows and self.windows[-1][1] is None
@@ -290,9 +359,19 @@ class BeliefNode(Node):
                                       throttle_duration_sec=5.0)
             return
         detections = [Detection(d) for d in msg.detections]
-        people = core.detections_to_map(detections, matrix, self.thermal_min_confidence)
+        people = self.without_ruled_out(core.detections_to_map(detections, matrix, self.thermal_min_confidence))
         seen = sum(1 for d in detections if np.isfinite(d.confidence) and d.confidence >= self.thermal_min_confidence)
-        self.thermal_frames.append({"people": people, "seen": seen, "camera_xy": (matrix[0, 3], matrix[1, 3]),
+        origin = (float(matrix[0, 3]), float(matrix[1, 3]))
+        bearings = []
+        for d in detections:
+            if d.type != "BEARING" or not np.isfinite(d.confidence) or d.confidence < self.thermal_min_confidence:
+                continue
+            v = matrix[:3, :3] @ d.bearing
+            if np.all(np.isfinite(v)) and math.hypot(v[0], v[1]) > 1e-6:
+                bearings.append((origin, math.atan2(v[1], v[0]), max(d.bearing_std, self.thermal_bearing_min_std),
+                                 d.confidence))
+        self.thermal_frames.append({"people": people, "seen": seen, "bearings": bearings,
+                                    "camera_xy": (matrix[0, 3], matrix[1, 3]),
                                     "heading": core.optical_heading(matrix), "h_fov": float(msg.h_fov), "tf": note})
         self.thermal_frames = self.thermal_frames[-200:]
 
@@ -307,8 +386,24 @@ class BeliefNode(Node):
         kind, frame = core.window_evidence(frames)
         if kind == "unplaced":
             self.last_thermal = None
-            self.get_logger().info(f"Thermal: someone warm seen in {len(frames)} frames but never with depth "
-                                   "(too far, or no RealSense depth): no thermal update")
+            steady = (core.steady_bearing(frames, min_fraction=self.thermal_bearing_min_fraction)
+                      if self.thermal_bearing_enabled else None)
+            if steady is None:
+                self.get_logger().info(f"Thermal: someone warm seen in {len(frames)} frames but never with depth "
+                                       "(too far, or no RealSense depth), and no steady direction: no thermal update")
+                return
+            o = steady["origin_xy"]
+            likelihood = core.bearing_likelihood(o, steady["angle"], steady["std"], self.thermal_bearing_min_range,
+                                                 self.thermal_bearing_max_range, self.thermal_bearing_floor)
+            self.last_thermal = {"people": [], "camera_xy": [float(o[0]), float(o[1])], "heading": frames[-1]["heading"],
+                                 "h_fov": frames[-1]["h_fov"], "frames": len(frames), "miss": False,
+                                 "bearing_rad": steady["angle"], "bearing_std_rad": steady["std"]}
+            self.get_logger().info(
+                f"THERMAL BEARING: someone warm at {math.degrees(steady['angle']):+.0f} deg in map "
+                f"(+-{math.degrees(steady['std']):.0f}) in {steady['fraction']:.0%} of {len(frames)} frames, no depth: "
+                f"wedge {self.thermal_bearing_min_range:g}-{self.thermal_bearing_max_range:g} m from "
+                f"({o[0]:.2f}, {o[1]:.2f})")
+            self.apply("sense_part", ["thermal_bearing"], visual=likelihood)
             return
         if kind == "people":
             likelihood = core.camera_likelihood(frame["people"], floor=self.thermal_floor)
@@ -318,7 +413,7 @@ class BeliefNode(Node):
             text = ", ".join(f"({xy[0]:.2f}, {xy[1]:.2f}) conf {c:.2f}" for xy, _, c in frame["people"])
             self.get_logger().info(f"THERMAL: {len(frame['people'])} person(s) at {text} "
                                    f"[{len(frames)} frames, TF {frame['tf']}]")
-            self.apply("sense_closed", ["thermal"], visual=likelihood)
+            self.apply("sense_part", ["thermal"], visual=likelihood)
         elif self.thermal_apply_misses:
             miss = core.camera_miss_likelihood(frame["camera_xy"], frame["heading"], frame["h_fov"],
                                                self.thermal_miss_p_detect, self.miss_min_range,
@@ -327,7 +422,7 @@ class BeliefNode(Node):
                                  "h_fov": frame["h_fov"], "frames": len(frames), "miss": True}
             self.get_logger().info(f"Thermal: nobody warm in {len(frames)} frames: lowering the belief inside "
                                    f"its view (p_detect {self.thermal_miss_p_detect})")
-            self.apply("sense_closed", ["thermal_miss"], visual=miss)
+            self.apply("sense_part", ["thermal_miss"], visual=miss)
 
     def close_radar_window(self):
         frames, self.radar_frames = self.radar_frames, []
@@ -337,8 +432,8 @@ class BeliefNode(Node):
             self.get_logger().info(f"Radar: only {len(frames)} frames in this stop (is radar_publisher running?): "
                                    "no radar update")
             return
-        tracks = core.radar_tracks([f["targets"] for f in frames], self.radar_cluster_radius,
-                                   self.radar_min_fraction)
+        tracks = self.without_ruled_out(core.radar_tracks([f["targets"] for f in frames], self.radar_cluster_radius,
+                                                          self.radar_min_fraction))
         last = frames[-1]
         self.last_radar = {"people": [[float(xy[0]), float(xy[1]), round(fr, 2)] for xy, fr in tracks],
                            "radar_xy": list(last["radar_xy"]), "heading": last["heading"],
@@ -347,23 +442,23 @@ class BeliefNode(Node):
             text = ", ".join(f"({xy[0]:.2f}, {xy[1]:.2f}) in {fr:.0%} of frames" for xy, fr in tracks)
             self.get_logger().info(f"RADAR: {len(tracks)} person(s) at {text} [{len(frames)} frames, TF {last['tf']}]")
             likelihood = core.radar_likelihood(tracks, self.radar_std, self.radar_floor)
-            self.apply("sense_closed", ["radar"], radar=likelihood)
+            self.apply("sense_part", ["radar"], radar=likelihood)
         elif self.radar_apply_misses:
             miss = core.camera_miss_likelihood(last["radar_xy"], last["heading"], self.radar_h_fov,
                                                self.radar_miss_p_detect, self.radar_min_range, self.radar_max_range)
             self.get_logger().info(f"Radar: nobody in {len(frames)} frames: lowering the belief inside its view "
                                    f"(p_detect {self.radar_miss_p_detect})")
-            self.apply("sense_closed", ["radar_miss"], radar=miss)
+            self.apply("sense_part", ["radar_miss"], radar=miss)
 
     def close_window(self):
+        """Apply the stop's evidence. Only the last publish says "sense_closed" (see the top)."""
         self.close_radar_window()
         self.close_thermal_window()
         frames, self.frames = self.frames, []
-        with_people = [f for f in frames if f["people"]]
-        if with_people:
-            best = max(with_people, key=lambda f: sum(c for _, _, c in f["people"]))
-            self.last_camera_update = best["t"]
-            self.apply_camera(best, "sense_closed")
+        if any(f["people"] for f in frames):
+            steady = core.consistent_people(frames)     # people seen over the stop, not one frame
+            self.last_camera_update = steady["t"]
+            self.apply_camera(steady, "sense_closed")
         elif frames and self.apply_misses:
             last = frames[-1]
             miss = core.camera_miss_likelihood(last["camera_xy"], last["heading"], last["h_fov"],
@@ -442,6 +537,7 @@ class BeliefNode(Node):
             "peak_xy": [round(v, 2) for v in s["peak_xy"]], "peak_ratio": round(s["peak_ratio"], 2),
             "mass_near_peak": round(s["mass_near_peak"], 3), "entropy_ratio": round(s["entropy_ratio"], 3),
             "sensing": bool(self.windows and self.windows[-1][1] is None),
+            "not_here": [[round(x, 2), round(y, 2)] for x, y in self.ruled_out()],
             "last_audio": None if self.last_audio is None else {
                 "bearing_map_deg": round(math.degrees(self.last_audio["bearing_map_rad"]), 1),
                 "std_deg": round(math.degrees(self.last_audio["std_rad"]), 1),
@@ -523,6 +619,11 @@ class BeliefNode(Node):
             fov.points = [Point(x=tx, y=ty, z=0.15)] + [
                 Point(x=tx + r * math.cos(t["heading"] + a), y=ty + r * math.sin(t["heading"] + a), z=0.15)
                 for a in np.linspace(-t["h_fov"] / 2, t["h_fov"] / 2, 9)] + [Point(x=tx, y=ty, z=0.15)]
+            if "bearing_rad" in t:
+                line = marker("thermal_bearing", Marker.LINE_STRIP, (1.0, 0.2, 1.0, 0.9), (0.04, 0, 0))
+                line.points = [Point(x=tx, y=ty, z=0.25),
+                               Point(x=tx + self.thermal_bearing_max_range * math.cos(t["bearing_rad"]),
+                                     y=ty + self.thermal_bearing_max_range * math.sin(t["bearing_rad"]), z=0.25)]
             for x, y, conf in t["people"]:
                 person = marker("thermal_people", Marker.CYLINDER, (1.0, 0.2, 1.0, 0.7), (0.25, 0.25, 1.4))
                 person.pose.position.x, person.pose.position.y, person.pose.position.z = x, y, 0.7
