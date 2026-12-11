@@ -210,7 +210,7 @@ simplified overview of the same system.
 | Ayush Nayee | SLAM and robot bring-up work |
 | Achira Waduge | RGB-D and sensor-fusion development |
 | Sid Mishra | Sensor-fusion development and integration |
-| Krish Jindal | Thermal detection and RGB/thermal calibration |
+| Krish Jindal | Thermal detection, RGB/thermal calibration, and RGB-D person detection |
 | Akarsh Gopalam | Face-detection algorithm, app, and game logic |
 | Dillon Jayasinghe | Radar sensor integration |
 | Jennifer Emezie | Hardware design |
