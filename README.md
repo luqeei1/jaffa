@@ -139,8 +139,8 @@ flowchart LR
     Audio["ReSpeaker<br/>Marco / Polo"] --> Fusion["Belief Map"]
     Camera["RealSense RGB-D<br/>Person detection"] --> Fusion
     Radar["LD2450 radar"] --> Fusion
-    Thermal["Thermal camera"] -. optional .-> Fusion
-    Face["Face verification"] -. optional .-> Manager
+    Thermal["Thermal camera"] -.-> Fusion
+    Face["Face verification"] -.-> Manager
     Fusion --> Manager["Search state machine"]
     Manager --> Planner["Reachable goal"]
     SLAM["SLAM / map / TF"] --> Fusion
